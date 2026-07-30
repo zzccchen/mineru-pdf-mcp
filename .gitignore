@@ -1,0 +1,12 @@
+.venv/
+.uv-cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# PaddleOCR downloads models on first use; keep runtime artifacts out of Git.
+models/
+output/
+tmp/
+
