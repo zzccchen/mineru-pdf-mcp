@@ -18,9 +18,9 @@ CONVERTER = PROJECT_ROOT / "scripts" / "convert_pdf.py"
 mcp = FastMCP(
     "PaddleOCR PDF to Markdown",
     instructions=(
-        "Convert local PDF files to Markdown with PaddleOCR-VL-1.6. "
-        "Formula repair uses PP-FormulaNet_plus-L as a conservative second stage "
-        "and emits an audit report for unresolved formulas."
+        "Automatically convert local PDFs to reliable Markdown. The workflow "
+        "uses native text when trustworthy, OCR for document structure and "
+        "images, and a conservative second stage for formulas."
     ),
 )
 
@@ -46,16 +46,29 @@ def _parse_summary(stdout: str) -> dict[str, Any]:
     raise RuntimeError("The PDF converter did not emit a JSON summary.")
 
 
+def _public_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    """Return only what a caller needs to consume the automatic result."""
+    status = str(summary.get("quality_status", "review_required"))
+    public: dict[str, Any] = {
+        "markdown": str(summary["markdown"]),
+        "status": status,
+    }
+    review = summary.get("review")
+    if status == "review_required" and review:
+        public["review"] = str(review)
+    return public
+
+
 @mcp.tool()
 async def pdf_to_markdown(
     input_pdf: str,
     output_directory: str | None = None,
 ) -> dict[str, Any]:
-    """Convert a local PDF with the fixed two-stage local workflow.
+    """Automatically convert a local PDF into a quality-checked Markdown artifact.
 
-    The tool always preserves charts, compares PaddleOCR-VL-1.6 display math
-    with PP-FormulaNet_plus-L, applies only confident fixes, keeps the raw
-    Markdown, and writes an audit file for ambiguous formulas.
+    The caller supplies only the PDF and, optionally, an output directory. The
+    workflow chooses native, OCR, or hybrid processing internally. It returns
+    the final Markdown and flags a review file only when ambiguity remains.
     """
     source = Path(input_pdf).expanduser().resolve()
     if not source.is_file():
@@ -106,12 +119,7 @@ async def pdf_to_markdown(
             f"PDF conversion failed with exit code {completed.returncode}.\n{details}"
         )
 
-    summary = _parse_summary(stdout)
-    summary["workflow"] = "paddleocr-vl-1.6_then_pp-formulanet-plus-l"
-    summary["preserve_charts"] = True
-    summary["formula_repair_enabled"] = True
-    summary["mcp_output_directory"] = str(destination)
-    return summary
+    return _public_summary(_parse_summary(stdout))
 
 
 def main() -> None:

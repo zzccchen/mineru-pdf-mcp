@@ -136,6 +136,15 @@ def main() -> None:
         / (input_pdf.stem + ("_preserve_charts" if args.preserve_charts else ""))
     )
     summary = asyncio.run(convert(input_pdf, output_dir, args.preserve_charts))
+    from text_hybrid import hybridize_markdown_text
+
+    summary.update(
+        hybridize_markdown_text(
+            input_pdf=input_pdf,
+            markdown_path=Path(str(summary["markdown"])),
+            output_dir=output_dir,
+        )
+    )
     if not args.skip_formula_repair:
         from formula_repair import repair_markdown_formulas
 
@@ -146,6 +155,12 @@ def main() -> None:
                 output_dir=output_dir,
             )
         )
+    else:
+        (output_dir / "formula_repair_report.json").unlink(missing_ok=True)
+        (output_dir / "formula_review.md").unlink(missing_ok=True)
+    from quality_review import write_conversion_review
+
+    summary.update(write_conversion_review(output_dir))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

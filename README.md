@@ -7,8 +7,11 @@
 ```text
 Codex
   └─ STDIO → paddleocr_pdf_local
-                └─ PaddleOCR-VL-1.6 → PP-FormulaNet_plus-L
-                                         └─ Markdown + raw + audit
+                └─ 文字层预检
+                     ├─ 扫描页 → PaddleOCR-VL-1.6
+                     └─ 电子页 → 原生正文 + OCR 结构
+                                  └─ PP-FormulaNet_plus-L 公式核验
+                                       └─ 最终 Markdown + 内部质量审计
 ```
 
 - 原生 Windows，不依赖 WSL 或 Docker。
@@ -52,7 +55,9 @@ Codex
 
 注册后重启 Codex，使新 MCP 出现在可用工具列表中。
 
-服务提供单一的 `pdf_to_markdown` 工具。MCP 调用固定保留曲线图并执行二阶段公式修复，避免调用方意外跳过审计步骤。
+服务只提供一个 `pdf_to_markdown` 工具，调用方无需选择 OCR、原生提取或混合模式。工具会逐页检查文字层：扫描文档使用完整 OCR；文字层可靠的电子文档使用原生正文自动校验和纠正有证据的差异，同时由 OCR 保留标题、表格、图片和公式结构；混合文档自动按可用信息处理。
+
+MCP 返回保持精简：正常情况下只有最终 Markdown 路径和 `ready` 状态；只有自动流程仍存在实质歧义时，才额外返回一个统一复核文件。字符数、模型名称、公式数量和中间文件等诊断信息不会暴露给常规调用端。
 
 ## 手动启动
 
@@ -68,7 +73,14 @@ Codex
 .\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf"
 ```
 
-转换命令默认执行二阶段公式处理：PaddleOCR-VL 生成全文后，`PP-FormulaNet_plus-L` 会重新识别显示公式。只有结构问题被明确消除的公式会自动替换；仍然有歧义的公式会写入 `formula_review.md`，原始 Markdown 保存在同目录的 `*.raw.md`。
+转换命令默认执行自动文字层校验和二阶段公式处理。`PP-FormulaNet_plus-L` 重新识别显示公式后，只有候选匹配、内容相似度和数字/运算符一致性同时满足安全条件时才允许自动修复；其他情况保留主识别结果。只有仍有歧义的内容才会生成 `conversion_review.md`。
+
+输出目录中的主要文件为：
+
+- `<名称>.md`：最终 Markdown，也是 MCP 返回的结果。
+- `conversion_review.md`：仅在确实需要人工复核时生成。
+- `<名称>.ocr.raw.md`、`<名称>.native.txt`、`<名称>.pre_formula.md`：用于诊断和追溯的内部中间结果，不由 MCP 常规返回。
+- `text_quality_report.json`、`formula_repair_report.json`：机器可读的内部审计数据。
 
 学术论文若需要保留曲线图原图而不是转成 HTML 数据表：
 
@@ -101,6 +113,22 @@ Codex 中只注册 `paddleocr_pdf_local`。其 `pdf_to_markdown` 参数为：
 - `output_directory`：可选；省略时写入本项目的 `output/pdf/`。
 
 图表保留和公式二审不是 MCP 参数，而是固定流程。仅在命令行诊断时才使用 `-SkipFormulaRepair` 等开关。
+
+返回示例：
+
+```json
+{"markdown": "C:\\output\\paper.md", "status": "ready"}
+```
+
+若自动检查仍发现歧义：
+
+```json
+{
+  "markdown": "C:\\output\\paper.md",
+  "status": "review_required",
+  "review": "C:\\output\\conversion_review.md"
+}
+```
 
 ## 数据与隐私
 

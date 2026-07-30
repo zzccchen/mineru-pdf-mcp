@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from difflib import SequenceMatcher
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -30,6 +29,7 @@ class FormulaDecision:
     similarity: float
     original_quality_issues: list[str]
     candidate_quality_issues: list[str]
+    semantic_conflicts: list[str]
     action: str
     selected: str
     crop: str | None = None
@@ -93,6 +93,26 @@ def latex_quality_issues(value: str) -> list[str]:
         if re.search(pattern, value, flags=re.DOTALL):
             issues.append(message)
     return list(dict.fromkeys(issues))
+
+
+def latex_semantic_conflicts(original: str, candidate: str) -> list[str]:
+    """Find high-confidence semantic differences that must block replacement."""
+    conflicts: list[str] = []
+    number_pattern = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+    original_numbers = number_pattern.findall(original)
+    candidate_numbers = number_pattern.findall(candidate)
+    if original_numbers != candidate_numbers:
+        conflicts.append("numeric tokens differ")
+
+    operator_pattern = re.compile(
+        r"\\(?:min|max|sum|prod|int|geq|leq|neq|approx|in|notin|subset|supset)\b"
+        r"|(?<!\\)[=<>±×÷]"
+    )
+    original_operators = operator_pattern.findall(original)
+    candidate_operators = operator_pattern.findall(candidate)
+    if original_operators != candidate_operators:
+        conflicts.append("operators differ")
+    return conflicts
 
 
 def _numbers(value: Any) -> list[float]:
@@ -168,18 +188,21 @@ def _match_score(original: str, candidate: FormulaCandidate, page_width: float) 
     similarity = SequenceMatcher(None, original_norm, candidate_norm).ratio()
     x1, _, x2, _ = candidate.bbox
     width_ratio = max(0.0, x2 - x1) / page_width
-    center_distance = abs(((x1 + x2) / 2.0) - page_width / 2.0) / page_width
-    center_score = max(0.0, 1.0 - center_distance / 0.20)
+    center = ((x1 + x2) / 2.0) / page_width
+    # Display equations in multi-column papers are normally centered within a
+    # column, not necessarily within the full page.
+    center_distance = min(abs(center - target) for target in (0.25, 0.5, 0.75))
+    center_score = max(0.0, 1.0 - center_distance / 0.15)
     width_score = min(1.0, width_ratio / 0.25)
     length_score = min(len(original_norm), len(candidate_norm)) / max(
         1, len(original_norm), len(candidate_norm)
     )
-    small_fragment_penalty = 2.0 if width_ratio < 0.045 else 0.0
+    small_fragment_penalty = 0.75 if width_ratio < 0.045 else 0.0
     return (
-        6.0 * similarity
-        + 1.5 * center_score
-        + width_score
-        + 0.5 * length_score
+        10.0 * similarity
+        + 0.25 * center_score
+        + 0.25 * width_score
+        + 0.25 * length_score
         - small_fragment_penalty
     )
 
@@ -191,56 +214,47 @@ def align_formulas(
     count_candidate = len(candidates)
     if count_original == 0:
         return []
-    if count_candidate < count_original:
-        raise RuntimeError(
-            f"Formula repair found only {count_candidate} candidates for "
-            f"{count_original} display formulas."
-        )
 
-    negative_infinity = -math.inf
-    scores = [
-        [_match_score(original, candidate, page_width) for candidate in candidates]
-        for original in originals
-    ]
-    dp = [
-        [negative_infinity] * (count_candidate + 1)
-        for _ in range(count_original + 1)
-    ]
-    take = [[False] * (count_candidate + 1) for _ in range(count_original + 1)]
-    for candidate_index in range(count_candidate + 1):
-        dp[0][candidate_index] = 0.0
-
-    for original_index in range(1, count_original + 1):
-        for candidate_index in range(1, count_candidate + 1):
-            skip_score = dp[original_index][candidate_index - 1]
-            match_score = (
-                dp[original_index - 1][candidate_index - 1]
-                + scores[original_index - 1][candidate_index - 1]
-            )
-            if match_score > skip_score:
-                dp[original_index][candidate_index] = match_score
-                take[original_index][candidate_index] = True
-            else:
-                dp[original_index][candidate_index] = skip_score
+    # The OCR Markdown follows reading order, while formula detection commonly
+    # follows page y/x order. Those orders disagree in two-column documents.
+    # Match globally by recognition similarity and use geometry only as a weak
+    # tie-breaker, so inline formulas cannot displace a near-identical display
+    # formula merely because they occur earlier on the page.
+    ranked_pairs = sorted(
+        (
+            (_match_score(original, candidate, page_width), original_index, candidate_index)
+            for original_index, original in enumerate(originals)
+            for candidate_index, candidate in enumerate(candidates)
+        ),
+        reverse=True,
+    )
+    assignments: dict[int, int] = {}
+    used_candidates: set[int] = set()
+    for _, original_index, candidate_index in ranked_pairs:
+        if original_index in assignments or candidate_index in used_candidates:
+            continue
+        assignments[original_index] = candidate_index
+        used_candidates.add(candidate_index)
+        if len(assignments) == count_original:
+            break
 
     pairs: list[tuple[str, FormulaCandidate, float]] = []
-    original_index = count_original
-    candidate_index = count_candidate
-    while original_index > 0 and candidate_index > 0:
-        if take[original_index][candidate_index]:
-            original = originals[original_index - 1]
-            candidate = candidates[candidate_index - 1]
-            similarity = SequenceMatcher(
-                None, normalize_latex(original), normalize_latex(candidate.latex)
-            ).ratio()
-            pairs.append((original, candidate, similarity))
-            original_index -= 1
-            candidate_index -= 1
-        else:
-            candidate_index -= 1
-    if original_index != 0:
-        raise RuntimeError("Unable to align every display formula.")
-    pairs.reverse()
+    for original_index, original in enumerate(originals):
+        candidate_index = assignments.get(original_index)
+        if candidate_index is None:
+            pairs.append(
+                (
+                    original,
+                    FormulaCandidate(page=0, bbox=(0.0, 0.0, 0.0, 0.0), latex=""),
+                    0.0,
+                )
+            )
+            continue
+        candidate = candidates[candidate_index]
+        similarity = SequenceMatcher(
+            None, normalize_latex(original), normalize_latex(candidate.latex)
+        ).ratio()
+        pairs.append((original, candidate, similarity))
     return pairs
 
 
@@ -252,15 +266,19 @@ def _decision(
 ) -> FormulaDecision:
     original_issues = latex_quality_issues(original)
     candidate_issues = latex_quality_issues(candidate.latex)
+    semantic_conflicts = latex_semantic_conflicts(original, candidate.latex)
 
-    if original_issues and not candidate_issues:
-        action = "replaced"
-        selected = candidate.latex
-    elif original_issues or (not candidate_issues and similarity < 0.55):
+    if candidate_issues:
+        action = "kept_primary"
+        selected = original
+    elif semantic_conflicts or similarity < 0.82:
         action = "review"
         selected = original
-    elif candidate_issues:
-        action = "kept_primary"
+    elif original_issues and similarity >= 0.92:
+        action = "replaced"
+        selected = candidate.latex
+    elif original_issues:
+        action = "review"
         selected = original
     else:
         action = "verified"
@@ -275,6 +293,7 @@ def _decision(
         similarity=round(similarity, 4),
         original_quality_issues=original_issues,
         candidate_quality_issues=candidate_issues,
+        semantic_conflicts=semantic_conflicts,
         action=action,
         selected=selected,
     )
@@ -289,6 +308,8 @@ def save_formula_crops(
     crops_dir.mkdir(parents=True, exist_ok=True)
     decisions_by_page: dict[int, list[FormulaDecision]] = {}
     for decision in decisions:
+        if decision.page <= 0 or decision.bbox == (0.0, 0.0, 0.0, 0.0):
+            continue
         decisions_by_page.setdefault(decision.page, []).append(decision)
 
     document = pdfium.PdfDocument(str(input_pdf))
@@ -363,7 +384,7 @@ def repair_markdown_formulas(
     original_markdown = markdown_path.read_text(encoding="utf-8")
     matches = list(DISPLAY_MATH_PATTERN.finditer(original_markdown))
     originals = [match.group(1).strip() for match in matches]
-    raw_path = output_dir / f"{input_pdf.stem}.raw.md"
+    raw_path = output_dir / f"{input_pdf.stem}.pre_formula.md"
     raw_path.write_text(original_markdown, encoding="utf-8")
 
     candidates = collect_formula_candidates(input_pdf)

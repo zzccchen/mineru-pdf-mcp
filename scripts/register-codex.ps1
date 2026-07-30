@@ -56,6 +56,6 @@ if ($sectionText -notmatch "(?m)^startup_timeout_sec\s*=") {
 }
 
 Write-Host "Registered '$serverName' with Codex."
-Write-Host "The pdf_to_markdown tool always preserves charts and runs formula repair."
+Write-Host "The pdf_to_markdown tool automatically selects native, OCR, or hybrid processing."
 Write-Host "Configured startup_timeout_sec = 30 and tool_timeout_sec = 1800."
 Write-Host "Restart Codex to load the new MCP server."
