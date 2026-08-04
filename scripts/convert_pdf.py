@@ -224,6 +224,31 @@ def _write_manifest(
     temporary_path.replace(manifest_path)
 
 
+def prepare_conversion(
+    input_pdf: Path,
+    output_dir: Path,
+    requested_backend: str,
+    preserve_charts: bool,
+    skip_formula_repair: bool,
+) -> tuple[str, str, dict[str, Any], dict[str, Any] | None]:
+    """Resolve the runtime and check its content-addressed result cache."""
+    selected_backend = resolve_backend(requested_backend)
+    selected_version = backend_version(selected_backend)
+    cache_key = _cache_key(
+        input_pdf=input_pdf,
+        backend=selected_backend,
+        version=selected_version,
+        preserve_charts=preserve_charts,
+        skip_formula_repair=skip_formula_repair,
+    )
+    return (
+        selected_backend,
+        selected_version,
+        cache_key,
+        _load_cached_summary(output_dir, cache_key),
+    )
+
+
 def main() -> None:
     args = parse_args()
     input_pdf = args.input.resolve()
@@ -241,16 +266,13 @@ def main() -> None:
         / "pdf"
         / (input_pdf.stem + ("_preserve_charts" if args.preserve_charts else ""))
     )
-    selected_backend = resolve_backend(args.backend)
-    selected_version = backend_version(selected_backend)
-    cache_key = _cache_key(
+    selected_backend, selected_version, cache_key, cached = prepare_conversion(
         input_pdf=input_pdf,
-        backend=selected_backend,
-        version=selected_version,
+        output_dir=output_dir,
+        requested_backend=args.backend,
         preserve_charts=args.preserve_charts,
         skip_formula_repair=args.skip_formula_repair,
     )
-    cached = _load_cached_summary(output_dir, cache_key)
     if cached is not None:
         print(json.dumps(cached, ensure_ascii=False, indent=2))
         return

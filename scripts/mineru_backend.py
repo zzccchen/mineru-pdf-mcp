@@ -78,6 +78,30 @@ def _find_markdown(work_dir: Path, stem: str) -> Path:
     return candidates[0]
 
 
+def _mineru_command(
+    input_pdf: Path,
+    work_dir: Path,
+    preserve_charts: bool,
+    api_url: str | None = None,
+) -> list[str]:
+    command = [
+        str(MINERU_EXE),
+        "--path",
+        str(input_pdf),
+        "--output",
+        str(work_dir),
+        "--backend",
+        "hybrid-engine",
+        "--effort",
+        "medium",
+        "--image-analysis",
+        "false" if preserve_charts else "true",
+    ]
+    if api_url:
+        command.extend(["--api-url", api_url.rstrip("/")])
+    return command
+
+
 def convert_with_mineru(
     input_pdf: Path,
     output_dir: Path,
@@ -95,19 +119,12 @@ def convert_with_mineru(
     work_dir = output_dir / "mineru_work"
     stdout_path = output_dir / "mineru.stdout.log"
     stderr_path = output_dir / "mineru.stderr.log"
-    command = [
-        str(MINERU_EXE),
-        "--path",
-        str(input_pdf),
-        "--output",
-        str(work_dir),
-        "--backend",
-        "hybrid-engine",
-        "--effort",
-        "medium",
-        "--image-analysis",
-        "false" if preserve_charts else "true",
-    ]
+    command = _mineru_command(
+        input_pdf=input_pdf,
+        work_dir=work_dir,
+        preserve_charts=preserve_charts,
+        api_url=os.environ.get("MINERU_API_URL"),
+    )
 
     with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
         completed = subprocess.run(

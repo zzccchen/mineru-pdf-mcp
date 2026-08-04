@@ -20,8 +20,10 @@ Codex
 - MinerU 在独立 `.venv-mineru` 中运行，RTX 50 系列使用 CUDA 12.8 的 PyTorch 和 LMDeploy wheel。
 - PaddlePaddle 回退环境使用 CUDA 12.9 软件包源。
 - cuDNN 9 与 cuBLAS 12 安装在项目虚拟环境中，由启动器加入 DLL 搜索路径，不修改系统环境变量。
-- 相同输入、后端和选项会命中内容指纹缓存，不会重复推理。
-- 首次实际识别会下载模型，冷启动耗时取决于网络和模型缓存状态。
+- 相同输入、后端和选项会命中内容指纹缓存，不会启动模型或重复推理。
+- 首个未缓存请求会惰性启动并预热 MinerU API；连续请求复用已加载模型，省去每次约 12 秒的初始化。
+- 默认空闲 5 分钟后自动关闭 MinerU API 并释放显存，下一次未缓存请求再自动预热。
+- 首次实际识别可能下载模型，冷启动耗时取决于网络和模型缓存状态。
 
 ## 安装
 
@@ -127,7 +129,7 @@ Codex 中只注册 `paddleocr_pdf_local`。其 `pdf_to_markdown` 参数为：
 - `input_pdf`：必填，本地 PDF 绝对路径。
 - `output_directory`：可选；省略时写入本项目的 `output/pdf/`。
 
-图表保留、Hybrid effort 和后端选择不是 MCP 参数，而是固定流程。可通过服务进程环境变量 `PDF_MCP_BACKEND=mineru|paddle|auto` 覆盖默认的 `auto`；命令行诊断也可使用 `-Backend`。
+图表保留、Hybrid effort 和后端选择不是 MCP 参数，而是固定流程。可通过服务进程环境变量 `PDF_MCP_BACKEND=mineru|paddle|auto` 覆盖默认的 `auto`；命令行诊断也可使用 `-Backend`。MCP 默认在回环地址上管理一个惰性启动、预热后的 MinerU API；也可用 `PDF_MCP_MINERU_API_URL=http://127.0.0.1:8000` 复用自行管理的服务。`PDF_MCP_MINERU_IDLE_TIMEOUT_SECONDS` 可调整空闲回收时间，默认 `300` 秒，设为 `0` 表示在 MCP 生命周期内保持常驻；该设置不影响外部 API。
 
 返回示例：
 
@@ -155,4 +157,4 @@ MinerU Hybrid 与 PaddleOCR `local` 模式都在本机执行。第一次运行�
 - `models/`：可用于放置手动管理的模型，默认被 Git 忽略。
 - `.venv/`：由 `uv` 管理的隔离环境。
 
-增强 PDF MCP 是一层轻量包装；每次调用在独立子进程中完成 GPU 推理，结束后释放显存。同一输出目录的并发请求会串行合并，已完成的相同转换直接命中缓存。
+增强 PDF MCP 是一层轻量包装；转换仍在独立子进程中运行，但连续请求会复用 MinerU API 和已预热模型。RTX 5090 上热模型约占 20 GB 显存，默认空闲 5 分钟后释放，关闭或重启 MCP 时也会立即释放。正在处理或排队的请求持有服务租约，不会被空闲定时器中断。同一输出目录的并发请求会串行合并，已完成的相同转换直接命中缓存且不会启动 GPU 服务。

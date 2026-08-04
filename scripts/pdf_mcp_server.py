@@ -11,6 +11,9 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from convert_pdf import prepare_conversion
+from mineru_service import MinerUService
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONVERTER = PROJECT_ROOT / "scripts" / "convert_pdf.py"
@@ -25,6 +28,7 @@ mcp = FastMCP(
 )
 
 _conversion_locks: dict[str, asyncio.Lock] = {}
+_mineru_service = MinerUService()
 
 
 def _parse_summary(stdout: str) -> dict[str, Any]:
@@ -97,31 +101,60 @@ async def pdf_to_markdown(
 
     env = os.environ.copy()
     env.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
+    env.pop("MINERU_API_URL", None)
     # On Windows, nesting the converter's own STDIO MCP subprocess beneath this
     # server can deadlock if both layers use captured anonymous pipes. Redirect
     # converter logs to regular files so the two MCP protocol pipes stay isolated.
     lock = _conversion_locks.setdefault(str(destination).lower(), asyncio.Lock())
     async with lock:
-        with tempfile.TemporaryDirectory(prefix="pdf-mcp-") as temp_dir:
-            stdout_path = Path(temp_dir) / "stdout.log"
-            stderr_path = Path(temp_dir) / "stderr.log"
-            with (
-                stdout_path.open("wb") as stdout_file,
-                stderr_path.open("wb") as stderr_file,
-            ):
-                completed = await asyncio.to_thread(
-                    subprocess.run,
-                    command,
-                    cwd=str(PROJECT_ROOT),
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=stdout_file,
-                    stderr=stderr_file,
-                    timeout=1800,
-                    check=False,
+        selected_backend, _, _, cached = await asyncio.to_thread(
+            prepare_conversion,
+            source,
+            destination,
+            os.environ.get("PDF_MCP_BACKEND", "auto"),
+            True,
+            False,
+        )
+        if cached is not None:
+            return _public_summary(cached)
+
+        mineru_lease = None
+        if selected_backend == "mineru":
+            try:
+                mineru_lease = await asyncio.to_thread(_mineru_service.acquire)
+                env["MINERU_API_URL"] = mineru_lease.base_url
+            except Exception as exc:
+                # Preserve the existing one-shot path if the reusable API cannot
+                # start. The converter will launch its own temporary local API.
+                print(
+                    f"Reusable MinerU API unavailable; using one-shot mode: {exc}",
+                    file=sys.stderr,
                 )
-            stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
-            stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="pdf-mcp-") as temp_dir:
+                stdout_path = Path(temp_dir) / "stdout.log"
+                stderr_path = Path(temp_dir) / "stderr.log"
+                with (
+                    stdout_path.open("wb") as stdout_file,
+                    stderr_path.open("wb") as stderr_file,
+                ):
+                    completed = await asyncio.to_thread(
+                        subprocess.run,
+                        command,
+                        cwd=str(PROJECT_ROOT),
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        timeout=1800,
+                        check=False,
+                    )
+                stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
+                stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+        finally:
+            if mineru_lease is not None:
+                await asyncio.to_thread(mineru_lease.release)
     if completed.returncode != 0:
         details = (stderr or stdout).strip()[-8000:]
         raise RuntimeError(
