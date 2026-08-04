@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from page_mapping import build_page_map, page_marker
+from page_mapping import page_marker
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,7 +63,6 @@ def main() -> None:
 
     page_chunks: list[str] = []
     annotated_sections: list[str] = []
-    pages: list[dict[str, Any]] = []
     for ordinal, page_info in enumerate(pdf_info):
         if not isinstance(page_info, dict):
             raise ValueError(f"Invalid MinerU page entry at index {ordinal}.")
@@ -75,14 +74,6 @@ def main() -> None:
         if chunk:
             page_chunks.append(chunk)
         annotated_sections.append(marker + (f"\n\n{chunk}" if chunk else ""))
-        pages.append(
-            {
-                "pdf_page": pdf_page,
-                "page_label": page_label,
-                "marker": marker,
-                "has_content": bool(chunk),
-            }
-        )
 
     original = args.source_markdown.read_text(encoding="utf-8").strip()
     rebuilt = "\n\n".join(page_chunks).strip()
@@ -93,7 +84,7 @@ def main() -> None:
 
     result = {
         "markdown": "\n\n".join(annotated_sections).strip() + "\n",
-        "page_map": build_page_map(args.input_pdf.resolve(), pages),
+        "page_count": len(pdf_info),
     }
     args.output_json.write_text(
         json.dumps(result, ensure_ascii=False, indent=2),

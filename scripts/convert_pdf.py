@@ -16,7 +16,7 @@ from typing import Any
 from conversion_artifacts import referenced_images_exist
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from page_mapping import page_map_matches_markdown
+from page_mapping import markdown_has_page_markers
 
 
 MIME_EXTENSIONS = {
@@ -25,7 +25,9 @@ MIME_EXTENSIONS = {
     "image/webp": ".webp",
 }
 
-CACHE_SCHEMA_VERSION = 4
+CACHE_SCHEMA_VERSION = 5
+INTERNAL_STATE_DIR = ".pdf_mcp"
+MANIFEST_NAME = "conversion_manifest.json"
 DEBUG_ARTIFACTS_ENV = "PDF_MCP_KEEP_DEBUG_ARTIFACTS"
 DEBUG_SUMMARY_FIELDS = (
     "mineru_artifacts",
@@ -196,7 +198,7 @@ def _cache_key(
 def _load_cached_summary(
     output_dir: Path, expected_key: dict[str, Any]
 ) -> dict[str, Any] | None:
-    manifest_path = output_dir / "conversion_manifest.json"
+    manifest_path = output_dir / INTERNAL_STATE_DIR / MANIFEST_NAME
     if not manifest_path.is_file():
         return None
     try:
@@ -212,8 +214,7 @@ def _load_cached_summary(
     if not markdown.is_file() or not referenced_images_exist(markdown):
         return None
     if summary.get("backend") == "mineru":
-        page_map = Path(str(summary.get("page_map", "")))
-        if not page_map_matches_markdown(markdown, page_map):
+        if not markdown_has_page_markers(markdown, summary.get("page_count")):
             return None
     if summary.get("quality_status") == "review_required":
         review = Path(str(summary.get("review", "")))
@@ -263,6 +264,12 @@ def _cleanup_success_artifacts(
     summary: dict[str, Any],
 ) -> None:
     """Remove diagnostics after success unless explicit debug retention is on."""
+    for legacy_artifact in (
+        output_dir / "page_map.json",
+        output_dir / MANIFEST_NAME,
+        output_dir / f"{MANIFEST_NAME}.tmp",
+    ):
+        _remove_output_artifact(output_dir, legacy_artifact)
     if _keep_debug_artifacts():
         return
     artifacts = (
@@ -282,8 +289,10 @@ def _cleanup_success_artifacts(
 def _write_manifest(
     output_dir: Path, cache_key: dict[str, Any], summary: dict[str, Any]
 ) -> None:
-    manifest_path = output_dir / "conversion_manifest.json"
-    temporary_path = output_dir / "conversion_manifest.json.tmp"
+    state_dir = output_dir / INTERNAL_STATE_DIR
+    state_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = state_dir / MANIFEST_NAME
+    temporary_path = state_dir / f"{MANIFEST_NAME}.tmp"
     temporary_path.write_text(
         json.dumps(
             {"cache_key": cache_key, "summary": summary},

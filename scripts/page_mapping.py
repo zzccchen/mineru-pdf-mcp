@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import html
-import json
 from pathlib import Path
-from typing import Any
+import re
 
 
-PAGE_MAP_SCHEMA_VERSION = 1
+PAGE_MARKER_PREFIX = "<!-- pdf-page:"
+PAGE_MARKER_PATTERN = re.compile(
+    r"^<!-- pdf-page: ([1-9]\d*); page-label: (.+?) -->$",
+    re.MULTILINE,
+)
 
 
 def page_marker(pdf_page: int, page_label: str) -> str:
@@ -15,53 +18,28 @@ def page_marker(pdf_page: int, page_label: str) -> str:
     return f"<!-- pdf-page: {pdf_page}; page-label: {safe_label} -->"
 
 
-def build_page_map(
-    input_pdf: Path,
-    pages: list[dict[str, Any]],
-) -> dict[str, Any]:
-    return {
-        "schema": PAGE_MAP_SCHEMA_VERSION,
-        "source_pdf": str(input_pdf),
-        "page_count": len(pages),
-        "pages": pages,
-    }
-
-
-def page_map_matches_markdown(markdown_path: Path, page_map_path: Path) -> bool:
-    """Validate the map and the ordered page markers used by cache hits."""
-    if not markdown_path.is_file() or not page_map_path.is_file():
+def markdown_has_page_markers(
+    markdown_path: Path,
+    expected_page_count: int,
+) -> bool:
+    """Validate one ordered page marker per PDF page for cache hits."""
+    if (
+        not markdown_path.is_file()
+        or not isinstance(expected_page_count, int)
+        or isinstance(expected_page_count, bool)
+        or expected_page_count < 1
+    ):
         return False
     try:
         markdown = markdown_path.read_text(encoding="utf-8")
-        page_map = json.loads(page_map_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except OSError:
         return False
-    if not isinstance(page_map, dict):
+    markers = list(PAGE_MARKER_PATTERN.finditer(markdown))
+    if len(markers) != expected_page_count:
         return False
-    pages = page_map.get("pages")
-    if (
-        page_map.get("schema") != PAGE_MAP_SCHEMA_VERSION
-        or not isinstance(pages, list)
-        or page_map.get("page_count") != len(pages)
-    ):
+    if markdown.count(PAGE_MARKER_PREFIX) != expected_page_count:
         return False
-
-    previous_position = -1
-    for expected_page, page in enumerate(pages, start=1):
-        if not isinstance(page, dict):
+    for expected_page, marker in enumerate(markers, start=1):
+        if int(marker.group(1)) != expected_page or not marker.group(2).strip():
             return False
-        pdf_page = page.get("pdf_page")
-        page_label = page.get("page_label")
-        marker = page.get("marker")
-        if (
-            pdf_page != expected_page
-            or not isinstance(page_label, str)
-            or marker != page_marker(pdf_page, page_label)
-            or markdown.count(marker) != 1
-        ):
-            return False
-        position = markdown.find(marker)
-        if position <= previous_position:
-            return False
-        previous_position = position
     return True

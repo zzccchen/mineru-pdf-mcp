@@ -202,17 +202,16 @@ def convert_with_mineru(
     markdown = str(page_export.get("markdown", ""))
     if not markdown.strip():
         raise RuntimeError("MinerU produced an empty Markdown document.")
-    page_map = page_export.get("page_map")
-    if not isinstance(page_map, dict):
-        raise RuntimeError("MinerU page exporter did not produce a page map.")
+    page_count = page_export.get("page_count")
+    if (
+        not isinstance(page_count, int)
+        or isinstance(page_count, bool)
+        or page_count < 1
+    ):
+        raise RuntimeError("MinerU page exporter returned an invalid page count.")
 
     markdown_path = output_dir / f"{input_pdf.stem}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
-    page_map_path = output_dir / "page_map.json"
-    page_map_path.write_text(
-        json.dumps(page_map, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
     image_count = sync_referenced_images(
         markdown=markdown,
         source_root=source_markdown.parent,
@@ -229,6 +228,5 @@ def convert_with_mineru(
         "mineru_artifacts": str(source_markdown.parent),
         "mineru_stdout": str(stdout_path),
         "mineru_stderr": str(stderr_path),
-        "page_count": page_map.get("page_count"),
-        "page_map": str(page_map_path),
+        "page_count": page_count,
     }

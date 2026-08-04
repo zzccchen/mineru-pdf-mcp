@@ -46,7 +46,7 @@ class McpContractTests(unittest.TestCase):
             },
         )
 
-    def test_mineru_page_map_is_exposed(self) -> None:
+    def test_internal_page_metadata_is_not_exposed(self) -> None:
         result = _public_summary(
             {
                 "markdown": "C:/output/final.md",
@@ -60,7 +60,6 @@ class McpContractTests(unittest.TestCase):
             result,
             {
                 "markdown": "C:/output/final.md",
-                "page_map": "C:/output/page_map.json",
                 "status": "ready",
             },
         )
