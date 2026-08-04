@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+from convert_pdf import (  # noqa: E402
+    _cache_key,
+    _load_cached_summary,
+    _write_manifest,
+    resolve_backend,
+)
+from mineru_backend import _find_markdown, _mineru_environment  # noqa: E402
+
+
+class BackendSelectionTests(unittest.TestCase):
+    @patch("mineru_backend.mineru_is_available", return_value=True)
+    def test_auto_prefers_mineru_when_installed(self, _available: object) -> None:
+        self.assertEqual(resolve_backend("auto"), "mineru")
+
+    @patch("mineru_backend.mineru_is_available", return_value=False)
+    def test_auto_falls_back_to_paddle(self, _available: object) -> None:
+        self.assertEqual(resolve_backend("auto"), "paddle")
+
+    @patch("mineru_backend.mineru_is_available", return_value=False)
+    def test_explicit_missing_mineru_fails(self, _available: object) -> None:
+        with self.assertRaises(FileNotFoundError):
+            resolve_backend("mineru")
+
+
+class ConversionCacheTests(unittest.TestCase):
+    def test_manifest_hit_requires_matching_source_and_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.pdf"
+            output = root / "output"
+            output.mkdir()
+            source.write_bytes(b"pdf-v1")
+            markdown = output / "source.md"
+            markdown.write_text("# Result\n", encoding="utf-8")
+            key = _cache_key(source, "mineru", "3.4.4", True, False)
+            summary = {
+                "markdown": str(markdown),
+                "quality_status": "ready",
+                "cache_hit": False,
+            }
+            _write_manifest(output, key, summary)
+
+            cached = _load_cached_summary(output, key)
+            self.assertIsNotNone(cached)
+            assert cached is not None
+            self.assertTrue(cached["cache_hit"])
+
+            source.write_bytes(b"pdf-v2")
+            changed_key = _cache_key(source, "mineru", "3.4.4", True, False)
+            self.assertIsNone(_load_cached_summary(output, changed_key))
+
+    def test_missing_markdown_invalidates_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.pdf"
+            output = root / "output"
+            output.mkdir()
+            source.write_bytes(b"pdf")
+            key = _cache_key(source, "mineru", "3.4.4", True, False)
+            _write_manifest(
+                output,
+                key,
+                {
+                    "markdown": str(output / "missing.md"),
+                    "quality_status": "ready",
+                },
+            )
+            self.assertIsNone(_load_cached_summary(output, key))
+
+
+class MinerUArtifactTests(unittest.TestCase):
+    @patch.dict("os.environ", {"CUDA_PATH": ""})
+    def test_empty_cuda_path_is_rediscovered(self) -> None:
+        environment = _mineru_environment()
+        cuda_path = Path(environment["CUDA_PATH"])
+        self.assertNotEqual(cuda_path, Path("."))
+        self.assertTrue((cuda_path / "bin").is_dir())
+
+    def test_find_markdown_prefers_exact_stem(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            nested = root / "document" / "hybrid_auto"
+            nested.mkdir(parents=True)
+            expected = nested / "document.md"
+            expected.write_text("# Document\n", encoding="utf-8")
+            self.assertEqual(_find_markdown(root, "document"), expected)
+
+    def test_find_markdown_rejects_ambiguous_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "a.md").write_text("a", encoding="utf-8")
+            (root / "b.md").write_text("b", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                _find_markdown(root, "document")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,6 +24,8 @@ mcp = FastMCP(
     ),
 )
 
+_conversion_locks: dict[str, asyncio.Lock] = {}
+
 
 def _parse_summary(stdout: str) -> dict[str, Any]:
     stripped = stdout.strip()
@@ -89,6 +91,8 @@ async def pdf_to_markdown(
         "--output-dir",
         str(destination),
         "--preserve-charts",
+        "--backend",
+        os.environ.get("PDF_MCP_BACKEND", "auto"),
     ]
 
     env = os.environ.copy()
@@ -96,23 +100,28 @@ async def pdf_to_markdown(
     # On Windows, nesting the converter's own STDIO MCP subprocess beneath this
     # server can deadlock if both layers use captured anonymous pipes. Redirect
     # converter logs to regular files so the two MCP protocol pipes stay isolated.
-    with tempfile.TemporaryDirectory(prefix="paddleocr-pdf-mcp-") as temp_dir:
-        stdout_path = Path(temp_dir) / "stdout.log"
-        stderr_path = Path(temp_dir) / "stderr.log"
-        with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
-            completed = await asyncio.to_thread(
-                subprocess.run,
-                command,
-                cwd=str(PROJECT_ROOT),
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=stdout_file,
-                stderr=stderr_file,
-                timeout=1800,
-                check=False,
-            )
-        stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
-        stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+    lock = _conversion_locks.setdefault(str(destination).lower(), asyncio.Lock())
+    async with lock:
+        with tempfile.TemporaryDirectory(prefix="pdf-mcp-") as temp_dir:
+            stdout_path = Path(temp_dir) / "stdout.log"
+            stderr_path = Path(temp_dir) / "stderr.log"
+            with (
+                stdout_path.open("wb") as stdout_file,
+                stderr_path.open("wb") as stderr_file,
+            ):
+                completed = await asyncio.to_thread(
+                    subprocess.run,
+                    command,
+                    cwd=str(PROJECT_ROOT),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    timeout=1800,
+                    check=False,
+                )
+            stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
+            stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
     if completed.returncode != 0:
         details = (stderr or stdout).strip()[-8000:]
         raise RuntimeError(

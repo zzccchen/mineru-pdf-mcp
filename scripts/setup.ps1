@@ -17,9 +17,9 @@ try {
 
     New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot "output") | Out-Null
     Write-Host "Environment ready: $projectRoot\.venv"
+    Write-Host "For the faster MinerU backend, also run: .\scripts\setup-mineru.ps1"
     Write-Host "Next: .\scripts\doctor.ps1"
 }
 finally {
     Pop-Location
 }
-

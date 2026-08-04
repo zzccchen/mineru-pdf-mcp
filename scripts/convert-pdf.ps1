@@ -7,7 +7,10 @@ param(
 
     [switch]$PreserveCharts,
 
-    [switch]$SkipFormulaRepair
+    [switch]$SkipFormulaRepair,
+
+    [ValidateSet("auto", "mineru", "paddle")]
+    [string]$Backend = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -19,7 +22,7 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
     throw "Virtual environment not found. Run .\scripts\setup.ps1 first."
 }
 
-$arguments = @($converter, "--input", $InputPdf)
+$arguments = @($converter, "--input", $InputPdf, "--backend", $Backend)
 if ($OutputDirectory) {
     $arguments += @("--output-dir", $OutputDirectory)
 }

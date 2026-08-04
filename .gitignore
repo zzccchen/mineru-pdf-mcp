@@ -1,4 +1,5 @@
 .venv/
+.venv-mineru/
 .uv-cache/
 __pycache__/
 *.py[cod]
@@ -9,4 +10,3 @@ __pycache__/
 models/
 output/
 tmp/
-

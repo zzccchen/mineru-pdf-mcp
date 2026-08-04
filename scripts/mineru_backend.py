@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from typing import Any
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+MINERU_ENV = PROJECT_ROOT / ".venv-mineru"
+MINERU_EXE = MINERU_ENV / "Scripts" / "mineru.exe"
+
+
+def mineru_runtime_version() -> str:
+    """Read the installed version without importing the heavyweight runtime."""
+    site_packages = MINERU_ENV / "Lib" / "site-packages"
+    candidates = sorted(site_packages.glob("mineru-*.dist-info"))
+    if not candidates:
+        return "not-installed"
+    name = candidates[-1].name
+    return name.removeprefix("mineru-").removesuffix(".dist-info")
+
+
+def mineru_is_available() -> bool:
+    return MINERU_EXE.is_file() and mineru_runtime_version() != "not-installed"
+
+
+def _mineru_environment() -> dict[str, str]:
+    """Build a self-contained CUDA environment for filtered STDIO launches."""
+    env = os.environ.copy()
+    configured_value = env.get("CUDA_PATH")
+    configured = Path(configured_value) if configured_value else None
+    if configured is None or not configured.is_dir():
+        cuda_root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / (
+            "NVIDIA GPU Computing Toolkit/CUDA"
+        )
+        candidates = sorted(
+            (path for path in cuda_root.glob("v*") if (path / "bin").is_dir()),
+            key=lambda path: tuple(
+                int(part) for part in path.name.removeprefix("v").split(".")
+            ),
+            reverse=True,
+        )
+        if not candidates:
+            raise FileNotFoundError(
+                "CUDA Toolkit not found. LMDeploy requires CUDA_PATH to point "
+                "to an installed CUDA Toolkit."
+            )
+        configured = candidates[0]
+
+    env["CUDA_PATH"] = str(configured)
+    env["CUDA_HOME"] = str(configured)
+    env["PATH"] = os.pathsep.join(
+        [str(configured / "bin"), env.get("PATH", "")]
+    )
+    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    return env
+
+
+def _tail(path: Path, limit: int = 8000) -> str:
+    if not path.is_file():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")[-limit:]
+
+
+def _find_markdown(work_dir: Path, stem: str) -> Path:
+    exact = sorted(work_dir.rglob(f"{stem}.md"))
+    candidates = exact or sorted(work_dir.rglob("*.md"))
+    if len(candidates) != 1:
+        relative = [str(path.relative_to(work_dir)) for path in candidates]
+        raise RuntimeError(
+            "MinerU did not produce exactly one Markdown result: "
+            + json.dumps(relative, ensure_ascii=False)
+        )
+    return candidates[0]
+
+
+def convert_with_mineru(
+    input_pdf: Path,
+    output_dir: Path,
+    preserve_charts: bool,
+    timeout_seconds: int = 1800,
+) -> dict[str, Any]:
+    """Run MinerU Hybrid in its isolated environment and normalize artifacts."""
+    if not mineru_is_available():
+        raise FileNotFoundError(
+            "MinerU runtime not found. Run scripts/setup-mineru.ps1 or use "
+            "--backend paddle."
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = output_dir / "mineru_work"
+    stdout_path = output_dir / "mineru.stdout.log"
+    stderr_path = output_dir / "mineru.stderr.log"
+    command = [
+        str(MINERU_EXE),
+        "--path",
+        str(input_pdf),
+        "--output",
+        str(work_dir),
+        "--backend",
+        "hybrid-engine",
+        "--effort",
+        "medium",
+        "--image-analysis",
+        "false" if preserve_charts else "true",
+    ]
+
+    with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
+        completed = subprocess.run(
+            command,
+            cwd=str(PROJECT_ROOT),
+            env=_mineru_environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=stdout_file,
+            stderr=stderr_file,
+            timeout=timeout_seconds,
+            check=False,
+        )
+    if completed.returncode != 0:
+        details = (_tail(stderr_path) or _tail(stdout_path)).strip()
+        raise RuntimeError(
+            f"MinerU conversion failed with exit code {completed.returncode}.\n{details}"
+        )
+
+    source_markdown = _find_markdown(work_dir, input_pdf.stem)
+    markdown = source_markdown.read_text(encoding="utf-8").strip() + "\n"
+    if not markdown.strip():
+        raise RuntimeError("MinerU produced an empty Markdown document.")
+
+    source_images = source_markdown.parent / "images"
+    destination_images = output_dir / "images"
+    if source_images.is_dir():
+        shutil.copytree(source_images, destination_images, dirs_exist_ok=True)
+
+    markdown_path = output_dir / f"{input_pdf.stem}.md"
+    markdown_path.write_text(markdown, encoding="utf-8")
+    image_references = set(
+        re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
+    )
+    image_count = sum(
+        (markdown_path.parent / reference).is_file()
+        for reference in image_references
+    )
+    return {
+        "input": str(input_pdf),
+        "markdown": str(markdown_path),
+        "characters": len(markdown),
+        "images": image_count,
+        "preserve_charts": preserve_charts,
+        "backend": "mineru",
+        "backend_version": mineru_runtime_version(),
+        "mineru_artifacts": str(source_markdown.parent),
+        "mineru_stdout": str(stdout_path),
+        "mineru_stderr": str(stderr_path),
+    }

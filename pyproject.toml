@@ -1,7 +1,7 @@
 [project]
 name = "paddleocr-vl-mcp-runtime"
-version = "0.1.0"
-description = "Reproducible native-Windows runtime for PaddleOCR-VL-1.6 MCP"
+version = "0.2.0"
+description = "GPU-optimized native-Windows PDF-to-Markdown MCP with MinerU and PaddleOCR"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
