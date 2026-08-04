@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -22,8 +23,14 @@ from conversion_artifacts import sync_referenced_images  # noqa: E402
 from mineru_backend import (  # noqa: E402
     MINERU_EXE,
     _find_markdown,
+    _find_middle_json,
     _mineru_command,
     _mineru_environment,
+)
+from page_mapping import (  # noqa: E402
+    build_page_map,
+    page_map_matches_markdown,
+    page_marker,
 )
 
 
@@ -125,6 +132,49 @@ class ConversionCacheTests(unittest.TestCase):
             images.mkdir()
             (images / "figure.jpg").write_bytes(b"image")
             self.assertIsNotNone(_load_cached_summary(output, key))
+
+    def test_mineru_cache_requires_matching_page_map(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source.pdf"
+            output = root / "output"
+            output.mkdir()
+            source.write_bytes(b"pdf")
+            marker = page_marker(1, "i")
+            markdown = output / "source.md"
+            markdown.write_text(f"{marker}\n\n# Result\n", encoding="utf-8")
+            page_map_path = output / "page_map.json"
+            page_map_path.write_text(
+                json.dumps(
+                    build_page_map(
+                        source,
+                        [
+                            {
+                                "pdf_page": 1,
+                                "page_label": "i",
+                                "marker": marker,
+                                "has_content": True,
+                            }
+                        ],
+                    )
+                ),
+                encoding="utf-8",
+            )
+            key = _cache_key(source, "mineru", "3.4.4", True, False)
+            _write_manifest(
+                output,
+                key,
+                {
+                    "markdown": str(markdown),
+                    "page_map": str(page_map_path),
+                    "backend": "mineru",
+                    "quality_status": "ready",
+                },
+            )
+
+            self.assertIsNotNone(_load_cached_summary(output, key))
+            markdown.write_text("# Result\n", encoding="utf-8")
+            self.assertIsNone(_load_cached_summary(output, key))
 
     @patch("convert_pdf.backend_version", return_value="3.4.4")
     @patch("convert_pdf.resolve_backend", return_value="mineru")
@@ -249,6 +299,15 @@ class MinerUArtifactTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 _find_markdown(root, "document")
 
+    def test_find_middle_json_prefers_exact_stem(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            nested = root / "document" / "hybrid_auto"
+            nested.mkdir(parents=True)
+            expected = nested / "document_middle.json"
+            expected.write_text("{}", encoding="utf-8")
+            self.assertEqual(_find_middle_json(root, "document"), expected)
+
     def test_command_uses_reusable_api_when_provided(self) -> None:
         command = _mineru_command(
             Path("paper.pdf"),
@@ -266,6 +325,55 @@ class MinerUArtifactTests(unittest.TestCase):
         )
 
         self.assertNotIn("--api-url", command)
+
+
+class PageMappingTests(unittest.TestCase):
+    def test_page_map_validates_markers_in_pdf_order(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = page_marker(1, "iii")
+            second = page_marker(2, "1")
+            markdown = root / "paper.md"
+            markdown.write_text(
+                f"{first}\n\nFirst page\n\n{second}\n\nSecond page\n",
+                encoding="utf-8",
+            )
+            page_map_path = root / "page_map.json"
+            page_map_path.write_text(
+                json.dumps(
+                    build_page_map(
+                        root / "paper.pdf",
+                        [
+                            {
+                                "pdf_page": 1,
+                                "page_label": "iii",
+                                "marker": first,
+                                "has_content": True,
+                            },
+                            {
+                                "pdf_page": 2,
+                                "page_label": "1",
+                                "marker": second,
+                                "has_content": True,
+                            },
+                        ],
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            self.assertTrue(page_map_matches_markdown(markdown, page_map_path))
+            markdown.write_text(
+                f"{second}\n\nSecond page\n\n{first}\n\nFirst page\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(page_map_matches_markdown(markdown, page_map_path))
+
+    def test_page_marker_escapes_comment_terminators(self) -> None:
+        marker = page_marker(3, "A-->B")
+
+        self.assertNotIn("-->", marker.removesuffix(" -->"))
+        self.assertIn("A-&#45;&gt;B", marker)
 
 
 if __name__ == "__main__":

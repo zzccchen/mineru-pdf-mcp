@@ -65,7 +65,7 @@ Codex
 
 服务只提供一个 `pdf_to_markdown` 工具，调用方无需选择后端、OCR 或混合模式。安装 MinerU 后，电子 PDF 会优先复用原生文字层，只把需要视觉理解的布局、公式、表格和图像区域送入 GPU；扫描文档自动使用 OCR/VLM。若 MinerU 环境不存在，则使用原有 PaddleOCR 两阶段流程。
 
-MCP 返回保持精简：正常情况下只有最终 Markdown 路径和 `ready` 状态；只有自动流程仍存在实质歧义时，才额外返回一个统一复核文件。字符数、模型名称、公式数量和中间文件等诊断信息不会暴露给常规调用端。
+MCP 返回保持精简：正常情况下返回最终 Markdown 路径、页码映射路径和 `ready` 状态；只有自动流程仍存在实质歧义时，才额外返回一个统一复核文件。字符数、模型名称、公式数量和中间文件等诊断信息不会暴露给常规调用端。Paddle 回退后端缺少可靠的内容分页边界，因此不会返回页码映射。
 
 ## 手动启动
 
@@ -87,6 +87,7 @@ MCP 返回保持精简：正常情况下只有最终 Markdown 路径和 `ready` 
 
 - `<名称>.md`：最终 Markdown，也是 MCP 返回的结果。
 - `images/`：只保存最终 Markdown 实际引用的本地图片。
+- `page_map.json`：PDF 文件页序号、原始页标签和 Markdown 页边界标记。
 - `conversion_review.md`：仅在确实需要人工复核时生成。
 - `conversion_manifest.json`：输入内容指纹、后端版本和缓存结果。
 
@@ -97,6 +98,14 @@ $env:PDF_MCP_KEEP_DEBUG_ARTIFACTS = "1"
 ```
 
 调试模式会额外保留 `mineru_work/`、MinerU 日志、`<名称>.ocr.raw.md`、`<名称>.native.txt` 和 `text_quality_report.json`。关闭调试模式可设为 `0` 或删除该环境变量。
+
+MinerU 输出的 Markdown 会在每个 PDF 页边界加入不影响渲染的 HTML 注释，例如：
+
+```html
+<!-- pdf-page: 11; page-label: 1 -->
+```
+
+`pdf-page` 是从 1 开始的 PDF 文件页序号；`page-label` 优先使用 PDF 内嵌的原始页标签（如 `iii` 或 `1`），缺失时回退到文件页序号。程序化按页处理时应读取 `page_map.json`，不要依赖 OCR 识别的页脚文本。
 
 学术论文若需要保留曲线图原图而不是转成 HTML 数据表：
 
@@ -140,7 +149,11 @@ Codex 中只注册 `paddleocr_pdf_local`。其 `pdf_to_markdown` 参数为：
 返回示例：
 
 ```json
-{"markdown": "C:\\output\\paper.md", "status": "ready"}
+{
+  "markdown": "C:\\output\\paper.md",
+  "page_map": "C:\\output\\page_map.json",
+  "status": "ready"
+}
 ```
 
 若自动检查仍发现歧义：

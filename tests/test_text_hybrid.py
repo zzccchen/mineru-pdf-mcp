@@ -43,7 +43,9 @@ Additional evaluation text ensures that this synthetic page has a complete and r
 REFERENCES
 [1] Example reference.
 """
-        markdown = """# Example
+        markdown = """<!-- pdf-page: 1; page-label: i -->
+
+# Example
 
 ### I. INTRODUCTION
 
@@ -75,6 +77,7 @@ $$ x = 1 $$
             self.assertIn("technical VTK filenames", final)
             self.assertNotIn("大国名名名", final)
             self.assertIn("camera synchronization", final)
+            self.assertIn("<!-- pdf-page: 1; page-label: i -->", final)
             self.assertIn("$$ x = 1 $$", final)
             self.assertIn("## REFERENCES", final)
 

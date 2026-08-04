@@ -59,6 +59,9 @@ def _public_summary(summary: dict[str, Any]) -> dict[str, Any]:
         "markdown": str(summary["markdown"]),
         "status": status,
     }
+    page_map = summary.get("page_map")
+    if page_map:
+        public["page_map"] = str(page_map)
     review = summary.get("review")
     if status == "review_required" and review:
         public["review"] = str(review)
@@ -73,8 +76,9 @@ async def pdf_to_markdown(
     """Automatically convert a local PDF into a quality-checked Markdown artifact.
 
     The caller supplies only the PDF and, optionally, an output directory. The
-    workflow chooses native, OCR, or hybrid processing internally. It returns
-    the final Markdown and flags a review file only when ambiguity remains.
+    workflow chooses native, OCR, or hybrid processing internally. MinerU
+    results include PDF page markers and a page-map path. A review file is
+    returned only when ambiguity remains.
     """
     source = Path(input_pdf).expanduser().resolve()
     if not source.is_file():

@@ -46,6 +46,25 @@ class McpContractTests(unittest.TestCase):
             },
         )
 
+    def test_mineru_page_map_is_exposed(self) -> None:
+        result = _public_summary(
+            {
+                "markdown": "C:/output/final.md",
+                "page_map": "C:/output/page_map.json",
+                "quality_status": "ready",
+                "review": None,
+            }
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "markdown": "C:/output/final.md",
+                "page_map": "C:/output/page_map.json",
+                "status": "ready",
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

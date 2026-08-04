@@ -16,6 +16,7 @@ from typing import Any
 from conversion_artifacts import referenced_images_exist
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from page_mapping import page_map_matches_markdown
 
 
 MIME_EXTENSIONS = {
@@ -24,7 +25,7 @@ MIME_EXTENSIONS = {
     "image/webp": ".webp",
 }
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4
 DEBUG_ARTIFACTS_ENV = "PDF_MCP_KEEP_DEBUG_ARTIFACTS"
 DEBUG_SUMMARY_FIELDS = (
     "mineru_artifacts",
@@ -210,6 +211,10 @@ def _load_cached_summary(
     markdown = Path(str(summary.get("markdown", "")))
     if not markdown.is_file() or not referenced_images_exist(markdown):
         return None
+    if summary.get("backend") == "mineru":
+        page_map = Path(str(summary.get("page_map", "")))
+        if not page_map_matches_markdown(markdown, page_map):
+            return None
     if summary.get("quality_status") == "review_required":
         review = Path(str(summary.get("review", "")))
         if not review.is_file():

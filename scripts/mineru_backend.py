@@ -12,6 +12,8 @@ from conversion_artifacts import sync_referenced_images
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MINERU_ENV = PROJECT_ROOT / ".venv-mineru"
 MINERU_EXE = MINERU_ENV / "Scripts" / "mineru.exe"
+MINERU_PYTHON = MINERU_ENV / "Scripts" / "python.exe"
+PAGE_EXPORTER = PROJECT_ROOT / "scripts" / "mineru_page_export.py"
 
 
 def mineru_runtime_version() -> str:
@@ -76,6 +78,57 @@ def _find_markdown(work_dir: Path, stem: str) -> Path:
             + json.dumps(relative, ensure_ascii=False)
         )
     return candidates[0]
+
+
+def _find_middle_json(work_dir: Path, stem: str) -> Path:
+    exact = sorted(work_dir.rglob(f"{stem}_middle.json"))
+    candidates = exact or sorted(work_dir.rglob("*_middle.json"))
+    if len(candidates) != 1:
+        relative = [str(path.relative_to(work_dir)) for path in candidates]
+        raise RuntimeError(
+            "MinerU did not produce exactly one middle JSON result: "
+            + json.dumps(relative, ensure_ascii=False)
+        )
+    return candidates[0]
+
+
+def _export_page_markdown(
+    input_pdf: Path,
+    source_markdown: Path,
+    middle_json: Path,
+) -> dict[str, Any]:
+    export_path = source_markdown.parent / f"{input_pdf.stem}_page_export.json"
+    completed = subprocess.run(
+        [
+            str(MINERU_PYTHON),
+            str(PAGE_EXPORTER),
+            "--input-pdf",
+            str(input_pdf),
+            "--middle-json",
+            str(middle_json),
+            "--source-markdown",
+            str(source_markdown),
+            "--output-json",
+            str(export_path),
+        ],
+        cwd=str(PROJECT_ROOT),
+        env=_mineru_environment(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=120,
+        check=False,
+    )
+    if completed.returncode != 0:
+        details = completed.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            f"MinerU page export failed with exit code {completed.returncode}.\n"
+            f"{details}"
+        )
+    result = json.loads(export_path.read_text(encoding="utf-8"))
+    if not isinstance(result, dict):
+        raise RuntimeError("MinerU page exporter returned an invalid result.")
+    return result
 
 
 def _mineru_command(
@@ -144,12 +197,22 @@ def convert_with_mineru(
         )
 
     source_markdown = _find_markdown(work_dir, input_pdf.stem)
-    markdown = source_markdown.read_text(encoding="utf-8").strip() + "\n"
+    middle_json = _find_middle_json(work_dir, input_pdf.stem)
+    page_export = _export_page_markdown(input_pdf, source_markdown, middle_json)
+    markdown = str(page_export.get("markdown", ""))
     if not markdown.strip():
         raise RuntimeError("MinerU produced an empty Markdown document.")
+    page_map = page_export.get("page_map")
+    if not isinstance(page_map, dict):
+        raise RuntimeError("MinerU page exporter did not produce a page map.")
 
     markdown_path = output_dir / f"{input_pdf.stem}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
+    page_map_path = output_dir / "page_map.json"
+    page_map_path.write_text(
+        json.dumps(page_map, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     image_count = sync_referenced_images(
         markdown=markdown,
         source_root=source_markdown.parent,
@@ -166,4 +229,6 @@ def convert_with_mineru(
         "mineru_artifacts": str(source_markdown.parent),
         "mineru_stdout": str(stdout_path),
         "mineru_stderr": str(stderr_path),
+        "page_count": page_map.get("page_count"),
+        "page_map": str(page_map_path),
     }
