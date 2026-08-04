@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 from typing import Any
+
+from conversion_artifacts import sync_referenced_images
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -148,19 +148,12 @@ def convert_with_mineru(
     if not markdown.strip():
         raise RuntimeError("MinerU produced an empty Markdown document.")
 
-    source_images = source_markdown.parent / "images"
-    destination_images = output_dir / "images"
-    if source_images.is_dir():
-        shutil.copytree(source_images, destination_images, dirs_exist_ok=True)
-
     markdown_path = output_dir / f"{input_pdf.stem}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
-    image_references = set(
-        re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown)
-    )
-    image_count = sum(
-        (markdown_path.parent / reference).is_file()
-        for reference in image_references
+    image_count = sync_referenced_images(
+        markdown=markdown,
+        source_root=source_markdown.parent,
+        output_root=output_dir,
     )
     return {
         "input": str(input_pdf),

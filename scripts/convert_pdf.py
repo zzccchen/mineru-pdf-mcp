@@ -9,9 +9,11 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import shutil
 import time
 from typing import Any
 
+from conversion_artifacts import referenced_images_exist
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -22,7 +24,16 @@ MIME_EXTENSIONS = {
     "image/webp": ".webp",
 }
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
+DEBUG_ARTIFACTS_ENV = "PDF_MCP_KEEP_DEBUG_ARTIFACTS"
+DEBUG_SUMMARY_FIELDS = (
+    "mineru_artifacts",
+    "mineru_stdout",
+    "mineru_stderr",
+    "text_quality_report",
+    "native_text",
+    "ocr_raw_markdown",
+)
 
 
 def parse_args() -> argparse.Namespace:
@@ -177,6 +188,7 @@ def _cache_key(
         "backend_version": version,
         "preserve_charts": preserve_charts,
         "skip_formula_repair": skip_formula_repair,
+        "keep_debug_artifacts": _keep_debug_artifacts(),
     }
 
 
@@ -196,7 +208,7 @@ def _load_cached_summary(
     if not isinstance(summary, dict):
         return None
     markdown = Path(str(summary.get("markdown", "")))
-    if not markdown.is_file():
+    if not markdown.is_file() or not referenced_images_exist(markdown):
         return None
     if summary.get("quality_status") == "review_required":
         review = Path(str(summary.get("review", "")))
@@ -206,6 +218,60 @@ def _load_cached_summary(
     cached["cache_hit"] = True
     cached["elapsed_seconds"] = 0.0
     return cached
+
+
+def _keep_debug_artifacts() -> bool:
+    value = os.environ.get(DEBUG_ARTIFACTS_ENV, "0").strip().lower()
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    raise ValueError(
+        f"{DEBUG_ARTIFACTS_ENV} must be a boolean value such as 0 or 1."
+    )
+
+
+def _remove_output_artifact(output_dir: Path, artifact: Path) -> None:
+    if not artifact.exists() and not artifact.is_symlink():
+        return
+    resolved_output = output_dir.resolve()
+    resolved_artifact = artifact.resolve()
+    try:
+        resolved_artifact.relative_to(resolved_output)
+    except ValueError as exc:
+        raise ValueError(
+            f"Refusing to remove artifact outside output: {artifact}"
+        ) from exc
+    if resolved_artifact == resolved_output:
+        raise ValueError(
+            f"Refusing to remove the output directory itself: {output_dir}"
+        )
+    if artifact.is_dir() and not artifact.is_symlink():
+        shutil.rmtree(artifact)
+    else:
+        artifact.unlink()
+
+
+def _cleanup_success_artifacts(
+    input_pdf: Path,
+    output_dir: Path,
+    summary: dict[str, Any],
+) -> None:
+    """Remove diagnostics after success unless explicit debug retention is on."""
+    if _keep_debug_artifacts():
+        return
+    artifacts = (
+        output_dir / "mineru_work",
+        output_dir / "mineru.stdout.log",
+        output_dir / "mineru.stderr.log",
+        output_dir / f"{input_pdf.stem}.native.txt",
+        output_dir / f"{input_pdf.stem}.ocr.raw.md",
+        output_dir / "text_quality_report.json",
+    )
+    for artifact in artifacts:
+        _remove_output_artifact(output_dir, artifact)
+    for field in DEBUG_SUMMARY_FIELDS:
+        summary.pop(field, None)
 
 
 def _write_manifest(
@@ -321,6 +387,7 @@ def main() -> None:
     summary["backend"] = selected_backend
     summary["backend_version"] = selected_version
     summary["cache_hit"] = False
+    _cleanup_success_artifacts(input_pdf, output_dir, summary)
     summary["elapsed_seconds"] = round(time.perf_counter() - started, 3)
     _write_manifest(output_dir, cache_key, summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))

@@ -86,11 +86,17 @@ MCP 返回保持精简：正常情况下只有最终 Markdown 路径和 `ready` 
 输出目录中的主要文件为：
 
 - `<名称>.md`：最终 Markdown，也是 MCP 返回的结果。
+- `images/`：只保存最终 Markdown 实际引用的本地图片。
 - `conversion_review.md`：仅在确实需要人工复核时生成。
 - `conversion_manifest.json`：输入内容指纹、后端版本和缓存结果。
-- `mineru_work/`、`mineru.stdout.log`、`mineru.stderr.log`：MinerU 内部结果和诊断日志。
-- `<名称>.ocr.raw.md`、`<名称>.native.txt`、`<名称>.pre_formula.md`：用于诊断和追溯的内部中间结果，不由 MCP 常规返回。
-- `text_quality_report.json`、`formula_repair_report.json`：机器可读的内部审计数据。
+
+成功转换默认会清理 MinerU 工作目录、日志、原始 OCR 对照、原生文本对照和文字质量报告。失败转换仍保留已有日志和中间产物，便于排错。需要完整调试产物时，在启动 MCP 或手动转换前设置：
+
+```powershell
+$env:PDF_MCP_KEEP_DEBUG_ARTIFACTS = "1"
+```
+
+调试模式会额外保留 `mineru_work/`、MinerU 日志、`<名称>.ocr.raw.md`、`<名称>.native.txt` 和 `text_quality_report.json`。关闭调试模式可设为 `0` 或删除该环境变量。
 
 学术论文若需要保留曲线图原图而不是转成 HTML 数据表：
 
@@ -129,7 +135,7 @@ Codex 中只注册 `paddleocr_pdf_local`。其 `pdf_to_markdown` 参数为：
 - `input_pdf`：必填，本地 PDF 绝对路径。
 - `output_directory`：可选；省略时写入本项目的 `output/pdf/`。
 
-图表保留、Hybrid effort 和后端选择不是 MCP 参数，而是固定流程。可通过服务进程环境变量 `PDF_MCP_BACKEND=mineru|paddle|auto` 覆盖默认的 `auto`；命令行诊断也可使用 `-Backend`。MCP 默认在回环地址上管理一个惰性启动、预热后的 MinerU API；也可用 `PDF_MCP_MINERU_API_URL=http://127.0.0.1:8000` 复用自行管理的服务。`PDF_MCP_MINERU_IDLE_TIMEOUT_SECONDS` 可调整空闲回收时间，默认 `300` 秒，设为 `0` 表示在 MCP 生命周期内保持常驻；该设置不影响外部 API。
+图表保留、Hybrid effort 和后端选择不是 MCP 参数，而是固定流程。可通过服务进程环境变量 `PDF_MCP_BACKEND=mineru|paddle|auto` 覆盖默认的 `auto`；命令行诊断也可使用 `-Backend`。MCP 默认在回环地址上管理一个惰性启动、预热后的 MinerU API；也可用 `PDF_MCP_MINERU_API_URL=http://127.0.0.1:8000` 复用自行管理的服务。`PDF_MCP_MINERU_IDLE_TIMEOUT_SECONDS` 可调整空闲回收时间，默认 `300` 秒，设为 `0` 表示在 MCP 生命周期内保持常驻；该设置不影响外部 API。`PDF_MCP_KEEP_DEBUG_ARTIFACTS=1` 可在成功后保留完整诊断产物，默认不保留。
 
 返回示例：
 
