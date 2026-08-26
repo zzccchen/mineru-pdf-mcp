@@ -3,21 +3,21 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
-from datetime import timedelta
 import hashlib
 import importlib.metadata
 import json
 import os
-from pathlib import Path
 import shutil
 import time
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from conversion_artifacts import referenced_images_exist
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from page_mapping import markdown_has_page_markers
-
+from runtime_selection import RuntimeSelection, resolve_runtime
 
 MIME_EXTENSIONS = {
     "image/jpeg": ".jpg",
@@ -25,7 +25,7 @@ MIME_EXTENSIONS = {
     "image/webp": ".webp",
 }
 
-CACHE_SCHEMA_VERSION = 5
+CACHE_SCHEMA_VERSION = 6
 INTERNAL_STATE_DIR = ".pdf_mcp"
 MANIFEST_NAME = "conversion_manifest.json"
 DEBUG_ARTIFACTS_ENV = "PDF_MCP_KEEP_DEBUG_ARTIFACTS"
@@ -41,7 +41,7 @@ DEBUG_SUMMARY_FIELDS = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Convert a local PDF to Markdown through PaddleOCR-VL MCP."
+        description="Convert a local PDF to Markdown with adaptive CPU/GPU inference."
     )
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output-dir", type=Path)
@@ -61,11 +61,20 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         help="Use MinerU when installed, with PaddleOCR as the fallback.",
     )
+    parser.add_argument(
+        "--device",
+        choices=("auto", "cpu", "gpu"),
+        default=os.environ.get("PDF_MCP_DEVICE", "auto"),
+        help="Choose CPU/GPU automatically unless explicitly overridden.",
+    )
     return parser.parse_args()
 
 
 async def convert_with_paddle(
-    input_pdf: Path, output_dir: Path, preserve_charts: bool
+    input_pdf: Path,
+    output_dir: Path,
+    preserve_charts: bool,
+    device: str = "gpu:0",
 ) -> dict[str, object]:
     project_root = Path(__file__).resolve().parents[1]
     python_exe = project_root / ".venv" / "Scripts" / "python.exe"
@@ -76,7 +85,7 @@ async def convert_with_paddle(
         {
             "PADDLEOCR_MCP_MODEL": "PaddleOCR-VL-1.6",
             "PADDLEOCR_MCP_PPOCR_SOURCE": "local",
-            "PADDLEOCR_MCP_DEVICE": "gpu:0",
+            "PADDLEOCR_MCP_DEVICE": device,
             "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK": "True",
         }
     )
@@ -142,21 +151,15 @@ async def convert_with_paddle(
         "images": image_count,
         "preserve_charts": preserve_charts,
         "backend": "paddle",
+        "runtime_device": "gpu" if device.startswith("gpu") else "cpu",
+        "runtime_engine": "paddleocr-vl",
         "backend_version": importlib.metadata.version("paddleocr-mcp"),
     }
 
 
 def resolve_backend(requested: str) -> str:
-    from mineru_backend import mineru_is_available
-
-    if requested == "auto":
-        return "mineru" if mineru_is_available() else "paddle"
-    if requested == "mineru" and not mineru_is_available():
-        raise FileNotFoundError(
-            "MinerU backend requested but .venv-mineru is unavailable. "
-            "Run scripts/setup-mineru.ps1 first."
-        )
-    return requested
+    """Backward-compatible backend-only view of the resolved runtime."""
+    return resolve_runtime(requested).backend
 
 
 def backend_version(backend: str) -> str:
@@ -181,6 +184,7 @@ def _cache_key(
     version: str,
     preserve_charts: bool,
     skip_formula_repair: bool,
+    runtime_identity: str | None = None,
 ) -> dict[str, Any]:
     stat = input_pdf.stat()
     return {
@@ -188,6 +192,7 @@ def _cache_key(
         "source_sha256": _source_sha256(input_pdf),
         "source_size": stat.st_size,
         "backend": backend,
+        "runtime": runtime_identity or backend,
         "backend_version": version,
         "preserve_charts": preserve_charts,
         "skip_formula_repair": skip_formula_repair,
@@ -310,19 +315,21 @@ def prepare_conversion(
     requested_backend: str,
     preserve_charts: bool,
     skip_formula_repair: bool,
-) -> tuple[str, str, dict[str, Any], dict[str, Any] | None]:
+    requested_device: str | None = None,
+) -> tuple[RuntimeSelection, str, dict[str, Any], dict[str, Any] | None]:
     """Resolve the runtime and check its content-addressed result cache."""
-    selected_backend = resolve_backend(requested_backend)
-    selected_version = backend_version(selected_backend)
+    selection = resolve_runtime(requested_backend, requested_device)
+    selected_version = backend_version(selection.backend)
     cache_key = _cache_key(
         input_pdf=input_pdf,
-        backend=selected_backend,
+        backend=selection.backend,
         version=selected_version,
         preserve_charts=preserve_charts,
         skip_formula_repair=skip_formula_repair,
+        runtime_identity=selection.cache_identity,
     )
     return (
-        selected_backend,
+        selection,
         selected_version,
         cache_key,
         _load_cached_summary(output_dir, cache_key),
@@ -346,29 +353,37 @@ def main() -> None:
         / "pdf"
         / (input_pdf.stem + ("_preserve_charts" if args.preserve_charts else ""))
     )
-    selected_backend, selected_version, cache_key, cached = prepare_conversion(
+    selection, selected_version, cache_key, cached = prepare_conversion(
         input_pdf=input_pdf,
         output_dir=output_dir,
         requested_backend=args.backend,
         preserve_charts=args.preserve_charts,
         skip_formula_repair=args.skip_formula_repair,
+        requested_device=args.device,
     )
     if cached is not None:
         print(json.dumps(cached, ensure_ascii=False, indent=2))
         return
 
     started = time.perf_counter()
-    if selected_backend == "mineru":
+    if selection.backend == "mineru":
         from mineru_backend import convert_with_mineru
 
         summary = convert_with_mineru(
             input_pdf=input_pdf,
             output_dir=output_dir,
             preserve_charts=args.preserve_charts,
+            engine=selection.engine,
+            device=selection.device,
         )
     else:
         summary = asyncio.run(
-            convert_with_paddle(input_pdf, output_dir, args.preserve_charts)
+            convert_with_paddle(
+                input_pdf,
+                output_dir,
+                args.preserve_charts,
+                selection.paddle_device,
+            )
         )
     from text_hybrid import hybridize_markdown_text
 
@@ -379,7 +394,11 @@ def main() -> None:
             output_dir=output_dir,
         )
     )
-    if selected_backend == "paddle" and not args.skip_formula_repair:
+    if (
+        selection.backend == "paddle"
+        and selection.device == "gpu"
+        and not args.skip_formula_repair
+    ):
         from formula_repair import repair_markdown_formulas
 
         summary.update(
@@ -387,6 +406,7 @@ def main() -> None:
                 input_pdf=input_pdf,
                 markdown_path=Path(str(summary["markdown"])),
                 output_dir=output_dir,
+                device=selection.paddle_device,
             )
         )
     else:
@@ -398,8 +418,10 @@ def main() -> None:
     summary["characters"] = len(
         Path(str(summary["markdown"])).read_text(encoding="utf-8")
     )
-    summary["backend"] = selected_backend
+    summary["backend"] = selection.backend
     summary["backend_version"] = selected_version
+    summary["runtime_device"] = selection.device
+    summary["runtime_engine"] = selection.engine
     summary["cache_hit"] = False
     _cleanup_success_artifacts(input_pdf, output_dir, summary)
     summary["elapsed_seconds"] = round(time.perf_counter() - started, 3)

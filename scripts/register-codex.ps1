@@ -10,7 +10,7 @@ $launcher = Join-Path $PSScriptRoot "pdf_mcp_server.py"
 $serverName = "paddleocr_pdf_local"
 
 if (-not (Test-Path -LiteralPath $pythonExe)) {
-    throw "PaddleOCR MCP is not installed. Run .\scripts\setup.ps1 first."
+    throw "The local PDF MCP runtime is not installed. Run .\scripts\setup.ps1 first."
 }
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
     throw "codex is not installed or is not available on PATH."
@@ -56,6 +56,6 @@ if ($sectionText -notmatch "(?m)^startup_timeout_sec\s*=") {
 }
 
 Write-Host "Registered '$serverName' with Codex."
-Write-Host "The pdf_to_markdown tool prefers MinerU Hybrid and falls back to PaddleOCR."
+Write-Host "The pdf_to_markdown tool automatically selects MinerU GPU Hybrid or CPU Pipeline."
 Write-Host "Configured startup_timeout_sec = 30 and tool_timeout_sec = 1800."
 Write-Host "Restart Codex to load the new MCP server."

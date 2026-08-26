@@ -10,7 +10,10 @@ param(
     [switch]$SkipFormulaRepair,
 
     [ValidateSet("auto", "mineru", "paddle")]
-    [string]$Backend = "auto"
+    [string]$Backend = "auto",
+
+    [ValidateSet("auto", "cpu", "gpu")]
+    [string]$Device = "auto"
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,7 +25,12 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
     throw "Virtual environment not found. Run .\scripts\setup.ps1 first."
 }
 
-$arguments = @($converter, "--input", $InputPdf, "--backend", $Backend)
+$arguments = @(
+    $converter,
+    "--input", $InputPdf,
+    "--backend", $Backend,
+    "--device", $Device
+)
 if ($OutputDirectory) {
     $arguments += @("--output-dir", $OutputDirectory)
 }

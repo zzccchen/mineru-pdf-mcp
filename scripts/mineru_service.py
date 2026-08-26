@@ -196,7 +196,7 @@ class MinerUService:
         port = _find_free_port()
         base_url = f"http://127.0.0.1:{port}"
 
-        env = _mineru_environment()
+        env = _mineru_environment("gpu")
         env.update(
             {
                 "MINERU_API_OUTPUT_ROOT": str(output_root),

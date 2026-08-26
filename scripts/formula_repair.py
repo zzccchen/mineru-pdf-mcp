@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from difflib import SequenceMatcher
 import json
 import os
-from pathlib import Path
 import re
+from dataclasses import asdict, dataclass
+from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any
-
 
 DISPLAY_MATH_PATTERN = re.compile(r"\$\$(.*?)\$\$", re.DOTALL)
 
@@ -138,10 +137,13 @@ def _bbox(value: Any) -> tuple[float, float, float, float] | None:
     return None
 
 
-def collect_formula_candidates(input_pdf: Path) -> list[FormulaCandidate]:
-    from run_mcp import configure_nvidia_dll_directories
+def collect_formula_candidates(
+    input_pdf: Path, device: str = "gpu:0"
+) -> list[FormulaCandidate]:
+    if device.startswith("gpu"):
+        from run_mcp import configure_nvidia_dll_directories
 
-    configure_nvidia_dll_directories()
+        configure_nvidia_dll_directories()
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
     from paddleocr import FormulaRecognitionPipeline
@@ -151,7 +153,7 @@ def collect_formula_candidates(input_pdf: Path) -> list[FormulaCandidate]:
         use_doc_orientation_classify=False,
         use_doc_unwarping=False,
         use_layout_detection=True,
-        device="gpu:0",
+        device=device,
     )
     candidates: list[FormulaCandidate] = []
     for page_number, result in enumerate(pipeline.predict(str(input_pdf)), start=1):
@@ -379,7 +381,10 @@ def write_review(output_dir: Path, decisions: list[FormulaDecision]) -> Path:
 
 
 def repair_markdown_formulas(
-    input_pdf: Path, markdown_path: Path, output_dir: Path
+    input_pdf: Path,
+    markdown_path: Path,
+    output_dir: Path,
+    device: str = "gpu:0",
 ) -> dict[str, object]:
     original_markdown = markdown_path.read_text(encoding="utf-8")
     matches = list(DISPLAY_MATH_PATTERN.finditer(original_markdown))
@@ -387,7 +392,7 @@ def repair_markdown_formulas(
     raw_path = output_dir / f"{input_pdf.stem}.pre_formula.md"
     raw_path.write_text(original_markdown, encoding="utf-8")
 
-    candidates = collect_formula_candidates(input_pdf)
+    candidates = collect_formula_candidates(input_pdf, device)
     aligned = align_formulas(originals, candidates, _page_width(input_pdf))
     decisions = [
         _decision(index, original, candidate, similarity)

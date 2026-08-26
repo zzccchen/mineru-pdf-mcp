@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 
+from conversion_artifacts import sync_referenced_images  # noqa: E402
 from convert_pdf import (  # noqa: E402
     INTERNAL_STATE_DIR,
     MANIFEST_NAME,
@@ -20,7 +20,6 @@ from convert_pdf import (  # noqa: E402
     prepare_conversion,
     resolve_backend,
 )
-from conversion_artifacts import sync_referenced_images  # noqa: E402
 from mineru_backend import (  # noqa: E402
     MINERU_EXE,
     _find_markdown,
@@ -32,24 +31,99 @@ from page_mapping import (  # noqa: E402
     markdown_has_page_markers,
     page_marker,
 )
+from runtime_selection import RuntimeSelection, resolve_runtime  # noqa: E402
 
 
 class BackendSelectionTests(unittest.TestCase):
-    @patch("mineru_backend.mineru_is_available", return_value=True)
-    def test_auto_prefers_mineru_when_installed(self, _available: object) -> None:
-        self.assertEqual(resolve_backend("auto"), "mineru")
+    def test_auto_selects_gpu_hybrid_when_cuda_is_available(self) -> None:
+        with (
+            patch("runtime_selection.mineru_is_available", return_value=True),
+            patch("runtime_selection.mineru_gpu_is_available", return_value=True),
+        ):
+            selection = resolve_runtime("auto", "auto")
 
-    @patch("mineru_backend.mineru_is_available", return_value=False)
-    def test_auto_falls_back_to_paddle(self, _available: object) -> None:
-        self.assertEqual(resolve_backend("auto"), "paddle")
+        self.assertEqual(
+            selection, RuntimeSelection("mineru", "gpu", "hybrid-engine")
+        )
 
-    @patch("mineru_backend.mineru_is_available", return_value=False)
-    def test_explicit_missing_mineru_fails(self, _available: object) -> None:
-        with self.assertRaises(FileNotFoundError):
-            resolve_backend("mineru")
+    def test_auto_selects_cpu_pipeline_without_cuda(self) -> None:
+        with (
+            patch("runtime_selection.mineru_is_available", return_value=True),
+            patch("runtime_selection.mineru_gpu_is_available", return_value=False),
+        ):
+            selection = resolve_runtime("auto", "auto")
+
+        self.assertEqual(
+            selection, RuntimeSelection("mineru", "cpu", "pipeline")
+        )
+
+    def test_forced_cpu_uses_pipeline_even_when_cuda_is_available(self) -> None:
+        with (
+            patch("runtime_selection.mineru_is_available", return_value=True),
+            patch("runtime_selection.mineru_gpu_is_available") as gpu_probe,
+        ):
+            selection = resolve_runtime("mineru", "cpu")
+
+        self.assertEqual(
+            selection, RuntimeSelection("mineru", "cpu", "pipeline")
+        )
+        gpu_probe.assert_not_called()
+
+    def test_auto_falls_back_to_paddle_when_mineru_is_missing(self) -> None:
+        with (
+            patch("runtime_selection.mineru_is_available", return_value=False),
+            patch("runtime_selection.paddle_is_available", return_value=True),
+            patch("runtime_selection.paddle_gpu_is_available", return_value=True),
+        ):
+            selection = resolve_runtime("auto", "auto")
+
+        self.assertEqual(
+            selection, RuntimeSelection("paddle", "gpu", "paddleocr-vl")
+        )
+
+    def test_explicit_missing_mineru_fails(self) -> None:
+        with patch("runtime_selection.mineru_is_available", return_value=False):
+            with self.assertRaises(FileNotFoundError):
+                resolve_runtime("mineru", "cpu")
+
+    def test_forced_gpu_rejects_cpu_only_mineru(self) -> None:
+        with (
+            patch("runtime_selection.mineru_is_available", return_value=True),
+            patch("runtime_selection.mineru_gpu_is_available", return_value=False),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "GPU mode was requested"):
+                resolve_runtime("mineru", "gpu")
+
+    def test_backend_compatibility_view_returns_name(self) -> None:
+        expected = RuntimeSelection("mineru", "cpu", "pipeline")
+        with patch("convert_pdf.resolve_runtime", return_value=expected):
+            self.assertEqual(resolve_backend("auto"), "mineru")
 
 
 class ConversionCacheTests(unittest.TestCase):
+    def test_runtime_route_is_part_of_cache_key(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source.pdf"
+            source.write_bytes(b"pdf")
+            cpu = _cache_key(
+                source,
+                "mineru",
+                "3.4.4",
+                True,
+                False,
+                "mineru:pipeline:cpu",
+            )
+            gpu = _cache_key(
+                source,
+                "mineru",
+                "3.4.4",
+                True,
+                False,
+                "mineru:hybrid-engine:gpu",
+            )
+
+            self.assertNotEqual(cpu, gpu)
+
     def test_debug_retention_is_part_of_cache_key(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.pdf"
@@ -172,9 +246,8 @@ class ConversionCacheTests(unittest.TestCase):
             self.assertIsNone(_load_cached_summary(output, key))
 
     @patch("convert_pdf.backend_version", return_value="3.4.4")
-    @patch("convert_pdf.resolve_backend", return_value="mineru")
     def test_prepare_conversion_exposes_cache_hit(
-        self, _backend: object, _version: object
+        self, _version: object
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -184,18 +257,27 @@ class ConversionCacheTests(unittest.TestCase):
             source.write_bytes(b"pdf")
             markdown = output / "source.md"
             markdown.write_text("# Result\n", encoding="utf-8")
-            key = _cache_key(source, "mineru", "3.4.4", True, False)
+            selection = RuntimeSelection("mineru", "cpu", "pipeline")
+            key = _cache_key(
+                source,
+                "mineru",
+                "3.4.4",
+                True,
+                False,
+                selection.cache_identity,
+            )
             _write_manifest(
                 output,
                 key,
                 {"markdown": str(markdown), "quality_status": "ready"},
             )
 
-            backend, version, prepared_key, cached = prepare_conversion(
-                source, output, "auto", True, False
-            )
+            with patch("convert_pdf.resolve_runtime", return_value=selection):
+                prepared, version, prepared_key, cached = prepare_conversion(
+                    source, output, "auto", True, False
+                )
 
-            self.assertEqual((backend, version), ("mineru", "3.4.4"))
+            self.assertEqual((prepared, version), (selection, "3.4.4"))
             self.assertEqual(prepared_key, key)
             self.assertIsNotNone(cached)
 
@@ -324,6 +406,25 @@ class MinerUArtifactTests(unittest.TestCase):
         )
 
         self.assertNotIn("--api-url", command)
+
+    def test_cpu_command_uses_pipeline_without_vlm_options(self) -> None:
+        command = _mineru_command(
+            Path("paper.pdf"),
+            Path("work"),
+            preserve_charts=True,
+            engine="pipeline",
+        )
+
+        self.assertEqual(command[command.index("--backend") + 1], "pipeline")
+        self.assertNotIn("--effort", command)
+        self.assertNotIn("--image-analysis", command)
+
+    @patch.dict("os.environ", {"CUDA_PATH": "C:/missing"})
+    def test_cpu_environment_does_not_require_cuda(self) -> None:
+        environment = _mineru_environment("cpu")
+
+        self.assertEqual(environment["MINERU_DEVICE_MODE"], "cpu")
+        self.assertEqual(environment["CUDA_VISIBLE_DEVICES"], "")
 
 
 class PageMappingTests(unittest.TestCase):

@@ -3,17 +3,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
-
 from convert_pdf import prepare_conversion
+from mcp.server.fastmcp import FastMCP
 from mineru_service import MinerUService
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONVERTER = PROJECT_ROOT / "scripts" / "convert_pdf.py"
@@ -96,8 +94,6 @@ async def pdf_to_markdown(
         "--output-dir",
         str(destination),
         "--preserve-charts",
-        "--backend",
-        os.environ.get("PDF_MCP_BACKEND", "auto"),
     ]
 
     env = os.environ.copy()
@@ -108,19 +104,28 @@ async def pdf_to_markdown(
     # converter logs to regular files so the two MCP protocol pipes stay isolated.
     lock = _conversion_locks.setdefault(str(destination).lower(), asyncio.Lock())
     async with lock:
-        selected_backend, _, _, cached = await asyncio.to_thread(
+        selection, _, _, cached = await asyncio.to_thread(
             prepare_conversion,
             source,
             destination,
             os.environ.get("PDF_MCP_BACKEND", "auto"),
             True,
             False,
+            os.environ.get("PDF_MCP_DEVICE", "auto"),
         )
         if cached is not None:
             return _public_summary(cached)
+        command.extend(
+            [
+                "--backend",
+                selection.backend,
+                "--device",
+                selection.device,
+            ]
+        )
 
         mineru_lease = None
-        if selected_backend == "mineru":
+        if selection.uses_reusable_mineru_service:
             try:
                 mineru_lease = await asyncio.to_thread(_mineru_service.acquire)
                 env["MINERU_API_URL"] = mineru_lease.base_url

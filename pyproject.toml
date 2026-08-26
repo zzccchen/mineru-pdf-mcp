@@ -1,12 +1,18 @@
 [project]
 name = "paddleocr-vl-mcp-runtime"
 version = "0.2.0"
-description = "GPU-optimized native-Windows PDF-to-Markdown MCP with MinerU and PaddleOCR"
+description = "Adaptive CPU/GPU native-Windows PDF-to-Markdown MCP"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "mcp>=1.5.0,<2",
+    "pypdfium2>=4.30.0,<6",
+]
+
+[project.optional-dependencies]
+paddle-gpu = [
     "nvidia-cudnn-cu12>=9,<10",
-    "paddleocr-mcp[local]>=0.6.0",
+    "paddleocr-mcp[local]>=0.8.5",
     "paddlepaddle-gpu==3.3.0",
 ]
 

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 _DLL_DIRECTORY_HANDLES: list[object] = []
 
@@ -28,10 +27,12 @@ def configure_nvidia_dll_directories() -> None:
 
 
 def main() -> None:
-    configure_nvidia_dll_directories()
+    device = os.environ.get("PADDLEOCR_MCP_DEVICE", "gpu:0")
+    if device.startswith("gpu"):
+        configure_nvidia_dll_directories()
     os.environ.setdefault("PADDLEOCR_MCP_MODEL", "PaddleOCR-VL-1.6")
     os.environ.setdefault("PADDLEOCR_MCP_PPOCR_SOURCE", "local")
-    os.environ.setdefault("PADDLEOCR_MCP_DEVICE", "gpu:0")
+    os.environ.setdefault("PADDLEOCR_MCP_DEVICE", device)
     os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 
     from paddleocr_mcp.__main__ import main as paddleocr_mcp_main

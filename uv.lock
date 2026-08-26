@@ -1395,6 +1395,12 @@ name = "paddleocr-vl-mcp-runtime"
 version = "0.2.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "mcp" },
+    { name = "pypdfium2" },
+]
+
+[package.optional-dependencies]
+paddle-gpu = [
     { name = "nvidia-cudnn-cu12" },
     { name = "paddleocr-mcp", extra = ["local"] },
     { name = "paddlepaddle-gpu" },
@@ -1402,10 +1408,13 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "nvidia-cudnn-cu12", specifier = ">=9,<10" },
-    { name = "paddleocr-mcp", extras = ["local"], specifier = ">=0.6.0" },
-    { name = "paddlepaddle-gpu", specifier = "==3.3.0", index = "https://www.paddlepaddle.org.cn/packages/stable/cu129/" },
+    { name = "mcp", specifier = ">=1.5.0,<2" },
+    { name = "nvidia-cudnn-cu12", marker = "extra == 'paddle-gpu'", specifier = ">=9,<10" },
+    { name = "paddleocr-mcp", extras = ["local"], marker = "extra == 'paddle-gpu'", specifier = ">=0.8.5" },
+    { name = "paddlepaddle-gpu", marker = "extra == 'paddle-gpu'", specifier = "==3.3.0", index = "https://www.paddlepaddle.org.cn/packages/stable/cu129/" },
+    { name = "pypdfium2", specifier = ">=4.30.0,<6" },
 ]
+provides-extras = ["paddle-gpu"]
 
 [[package]]
 name = "paddlepaddle-gpu"
@@ -1439,8 +1448,8 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://paddle-whl.bj.bcebos.com/stable/cu129/paddlepaddle-gpu/paddlepaddle_gpu-3.3.0-cp312-cp312-linux_x86_64.whl" },
-    { url = "https://paddle-whl.bj.bcebos.com/stable/cu129/paddlepaddle-gpu/paddlepaddle_gpu-3.3.0-cp312-cp312-win_amd64.whl" },
+    { url = "https://paddle-whl.cdn.bcebos.com/stable/cu129/paddlepaddle-gpu/paddlepaddle_gpu-3.3.0-cp312-cp312-linux_x86_64.whl" },
+    { url = "https://paddle-whl.cdn.bcebos.com/stable/cu129/paddlepaddle-gpu/paddlepaddle_gpu-3.3.0-cp312-cp312-win_amd64.whl" },
 ]
 
 [[package]]

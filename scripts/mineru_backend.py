@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from conversion_artifacts import sync_referenced_images
-
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MINERU_ENV = PROJECT_ROOT / ".venv-mineru"
@@ -30,35 +30,81 @@ def mineru_is_available() -> bool:
     return MINERU_EXE.is_file() and mineru_runtime_version() != "not-installed"
 
 
-def _mineru_environment() -> dict[str, str]:
-    """Build a self-contained CUDA environment for filtered STDIO launches."""
-    env = os.environ.copy()
-    configured_value = env.get("CUDA_PATH")
+def _cuda_toolkit_path() -> Path | None:
+    configured_value = os.environ.get("CUDA_PATH")
     configured = Path(configured_value) if configured_value else None
-    if configured is None or not configured.is_dir():
-        cuda_root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / (
-            "NVIDIA GPU Computing Toolkit/CUDA"
+    if (
+        configured is not None
+        and configured.is_dir()
+        and (configured / "bin").is_dir()
+    ):
+        return configured
+    cuda_root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / (
+        "NVIDIA GPU Computing Toolkit/CUDA"
+    )
+    candidates = sorted(
+        (path for path in cuda_root.glob("v*") if (path / "bin").is_dir()),
+        key=lambda path: tuple(
+            int(part) for part in path.name.removeprefix("v").split(".")
+        ),
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
+@lru_cache(maxsize=1)
+def mineru_gpu_is_available() -> bool:
+    """Probe the isolated runtime without importing it into the MCP process."""
+    if (
+        not mineru_is_available()
+        or not MINERU_PYTHON.is_file()
+        or _cuda_toolkit_path() is None
+    ):
+        return False
+    statement = (
+        "import importlib.util, torch; "
+        "assert torch.cuda.is_available(); "
+        "assert importlib.util.find_spec('lmdeploy') is not None"
+    )
+    try:
+        completed = subprocess.run(
+            [str(MINERU_PYTHON), "-c", statement],
+            cwd=str(PROJECT_ROOT),
+            env=os.environ.copy(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
         )
-        candidates = sorted(
-            (path for path in cuda_root.glob("v*") if (path / "bin").is_dir()),
-            key=lambda path: tuple(
-                int(part) for part in path.name.removeprefix("v").split(".")
-            ),
-            reverse=True,
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
+def _mineru_environment(device: str = "gpu") -> dict[str, str]:
+    """Build an isolated MinerU environment for CPU or CUDA inference."""
+    if device not in {"cpu", "gpu"}:
+        raise ValueError("MinerU device must be 'cpu' or 'gpu'.")
+    env = os.environ.copy()
+    env["MINERU_DEVICE_MODE"] = device
+    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    if device == "cpu":
+        env["CUDA_VISIBLE_DEVICES"] = ""
+        return env
+
+    configured = _cuda_toolkit_path()
+    if configured is None:
+        raise FileNotFoundError(
+            "CUDA Toolkit not found. LMDeploy requires CUDA_PATH to point "
+            "to an installed CUDA Toolkit."
         )
-        if not candidates:
-            raise FileNotFoundError(
-                "CUDA Toolkit not found. LMDeploy requires CUDA_PATH to point "
-                "to an installed CUDA Toolkit."
-            )
-        configured = candidates[0]
 
     env["CUDA_PATH"] = str(configured)
     env["CUDA_HOME"] = str(configured)
     env["PATH"] = os.pathsep.join(
         [str(configured / "bin"), env.get("PATH", "")]
     )
-    env.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     return env
 
 
@@ -96,6 +142,7 @@ def _export_page_markdown(
     input_pdf: Path,
     source_markdown: Path,
     middle_json: Path,
+    device: str,
 ) -> dict[str, Any]:
     export_path = source_markdown.parent / f"{input_pdf.stem}_page_export.json"
     completed = subprocess.run(
@@ -112,7 +159,7 @@ def _export_page_markdown(
             str(export_path),
         ],
         cwd=str(PROJECT_ROOT),
-        env=_mineru_environment(),
+        env=_mineru_environment(device),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -135,6 +182,7 @@ def _mineru_command(
     input_pdf: Path,
     work_dir: Path,
     preserve_charts: bool,
+    engine: str = "hybrid-engine",
     api_url: str | None = None,
 ) -> list[str]:
     command = [
@@ -144,12 +192,19 @@ def _mineru_command(
         "--output",
         str(work_dir),
         "--backend",
-        "hybrid-engine",
-        "--effort",
-        "medium",
-        "--image-analysis",
-        "false" if preserve_charts else "true",
+        engine,
     ]
+    if engine == "hybrid-engine":
+        command.extend(
+            [
+                "--effort",
+                "medium",
+                "--image-analysis",
+                "false" if preserve_charts else "true",
+            ]
+        )
+    elif engine != "pipeline":
+        raise ValueError(f"Unsupported MinerU engine: {engine}")
     if api_url:
         command.extend(["--api-url", api_url.rstrip("/")])
     return command
@@ -159,9 +214,11 @@ def convert_with_mineru(
     input_pdf: Path,
     output_dir: Path,
     preserve_charts: bool,
+    engine: str = "hybrid-engine",
+    device: str = "gpu",
     timeout_seconds: int = 1800,
 ) -> dict[str, Any]:
-    """Run MinerU Hybrid in its isolated environment and normalize artifacts."""
+    """Run the selected MinerU route and normalize its output artifacts."""
     if not mineru_is_available():
         raise FileNotFoundError(
             "MinerU runtime not found. Run scripts/setup-mineru.ps1 or use "
@@ -176,6 +233,7 @@ def convert_with_mineru(
         input_pdf=input_pdf,
         work_dir=work_dir,
         preserve_charts=preserve_charts,
+        engine=engine,
         api_url=os.environ.get("MINERU_API_URL"),
     )
 
@@ -183,7 +241,7 @@ def convert_with_mineru(
         completed = subprocess.run(
             command,
             cwd=str(PROJECT_ROOT),
-            env=_mineru_environment(),
+            env=_mineru_environment(device),
             stdin=subprocess.DEVNULL,
             stdout=stdout_file,
             stderr=stderr_file,
@@ -198,7 +256,9 @@ def convert_with_mineru(
 
     source_markdown = _find_markdown(work_dir, input_pdf.stem)
     middle_json = _find_middle_json(work_dir, input_pdf.stem)
-    page_export = _export_page_markdown(input_pdf, source_markdown, middle_json)
+    page_export = _export_page_markdown(
+        input_pdf, source_markdown, middle_json, device
+    )
     markdown = str(page_export.get("markdown", ""))
     if not markdown.strip():
         raise RuntimeError("MinerU produced an empty Markdown document.")
@@ -224,6 +284,8 @@ def convert_with_mineru(
         "images": image_count,
         "preserve_charts": preserve_charts,
         "backend": "mineru",
+        "runtime_device": device,
+        "runtime_engine": engine,
         "backend_version": mineru_runtime_version(),
         "mineru_artifacts": str(source_markdown.parent),
         "mineru_stdout": str(stdout_path),
