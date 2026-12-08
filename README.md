@@ -1,195 +1,71 @@
-# 自动适配 CPU/GPU 的本地 PDF MCP
+# MinerU · 本地 PDF 转 Markdown
 
-这个项目供 Codex 通过 STDIO MCP 在本机将 PDF 转换为 Markdown。同一份代码会自动检测本地推理能力：可用 NVIDIA GPU 走 MinerU Hybrid + LMDeploy 高精度路线，CPU 设备走轻量的 MinerU Pipeline 路线；已安装的 PaddleOCR-VL-1.6 保留为 GPU 备用后端。
+在 Windows x64 上使用 MinerU 4.3.0 Standard。小模型使用 Torch，视觉模型为 MinerU2.5-Pro-2605-1.2B，推理引擎为 LMDeploy 0.18.0。程序直接调用官方 `parse(tier="standard", ocr_mode="auto")`，由 MinerU 判断如何使用 PDF 文字层和 OCR。
 
-## 架构
+## 安装和检查
 
-```text
-Codex
-  └─ STDIO → paddleocr_pdf_local
-                └─ 文字层预检
-                     ├─ NVIDIA GPU → MinerU Hybrid
-                     │           ├─ 电子页 → 原生正文 + 布局/OCR/VLM 按需融合
-                     │           └─ 扫描/复杂区域 → LMDeploy 并发 VLM
-                     ├─ 纯 CPU → MinerU Pipeline
-                     │           └─ 传统布局/OCR/公式/表格模型
-                     └─ GPU 备用 → PaddleOCR-VL-1.6 + PP-FormulaNet_plus-L
-                                      └─ 最终 Markdown + 缓存 + 内部质量审计
-```
-
-- 原生 Windows，不依赖 WSL 或 Docker。
-- Python 固定为 3.12。
-- 安装器默认检查 `nvidia-smi` 与 CUDA Toolkit：满足 GPU 运行条件时安装 GPU 运行时，否则只安装 CPU Pipeline 所需依赖。
-- MinerU 在独立 `.venv-mineru` 中运行；CPU 配置不安装 LMDeploy，RTX 50 系列 GPU 配置使用 CUDA 12.8 的 PyTorch 和 LMDeploy wheel。
-- GPU 配置中的 PaddlePaddle 备用环境使用 CUDA 12.9 软件包源；CPU 配置不安装 PaddleOCR-VL 和 NVIDIA 运行库。
-- 相同输入、后端、执行引擎、设备和选项会命中内容指纹缓存，CPU/GPU 结果不会互相覆盖。
-- GPU 路线的首个未缓存请求会惰性启动并预热 MinerU API；连续请求复用已加载模型，省去重复初始化。
-- GPU 模型默认空闲 5 分钟后自动关闭并释放显存；CPU Pipeline 不预加载 VLM，也不维持 GPU 服务。
-- 首次实际识别可能下载模型，冷启动耗时取决于网络和模型缓存状态。
-
-## 安装
-
-在 PowerShell 中运行：
+本机目标环境为 RTX 5090、CUDA Toolkit、Python 3.12 和 uv。请在此目录运行以下 PowerShell 命令。
 
 ```powershell
 .\scripts\setup.ps1
 .\scripts\doctor.ps1
-```
-
-`setup.ps1` 会自动选择 CPU 或 GPU 配置，并一并创建 MinerU 独立环境。也可以显式固定安装配置：
-
-```powershell
-.\scripts\setup.ps1 -Device cpu
-.\scripts\setup.ps1 -Device gpu
-```
-
-切换配置时会重建 `.venv-mineru`，模型权重仍保存在用户缓存中。`setup-mineru.ps1 -Device cpu|gpu` 可用于只重建 MinerU 环境。
-
-首次安装后可执行 MCP 协议与工具发现测试（不会下载模型）：
-
-```powershell
 .\scripts\smoke-pdf-mcp.ps1
+.\.venv-standard\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-如需进一步执行一次真实 PDF 转换测试（首次运行会下载对应路线的模型）：
+安装脚本按 `uv.lock` 同步独立的 `.venv-standard`，然后使用官方 `mineru-kit models download` 直接下载并核验模型。模型目录为 `E:\PDFData\models\mineru-4.3`，定义见 [mineru_backend.py](scripts/mineru_backend.py)。下载阶段需要联网。转换时固定使用本地模型，缺失时运行安装脚本修复。诊断检查软件、显卡和模型清单，实际推理需另用测试 PDF。
+
+本机核验的模型快照如下。安装脚本按官方仓库当前版本下载，后续更新需重新检查。
+
+| 模型仓库 | Hugging Face 修订号 |
+| --- | --- |
+| MinerU-4_models_torch | `5b0dc6a7012ecc77ab8db30fe9b899d61fbdc86e` |
+| MinerU2.5-Pro-2605-1.2B | `08aaea840498d49ce16247b6263196cf02814885` |
+
+## 本机目录管理
+
+在 C 盘仓库中仅保留一套 Python 环境。安装和更新请使用 `scripts/setup.ps1`，直接调用 `uv sync` 可能额外创建默认的 `.venv`。已有模型和语料位置保持不变。
+
+| 目录 | 用途与清理范围 |
+| --- | --- |
+| `.venv-standard/` | 当前 MCP 和 GPU 推理共用的环境，保留 |
+| `scripts/`、`tests/` | 代码与测试，保留 |
+| `output/pdf/`、`output/translation/` | 历史转换和翻译结果，保留 |
+| `output/archive/pre-standard/` | 升级前补丁、去重后的历史测试输入和验证记录，保留 |
+| `output/standard-worker.*`、`output/standard.lock` | 模型进程状态、日志和锁，运行期间不要移动 |
+| `tmp/` | 仅用于可重建的临时文件和冒烟测试，禁止存放唯一原件 |
+| `.ruff_cache/`、`__pycache__/` | 可重新生成的工具缓存 |
+
+清理前用 `.\scripts\convert-pdf.ps1 -Release` 等待推理结束，确认没有正在执行的转换。清理后用 `.\scripts\doctor.ps1` 和 `.\scripts\smoke-pdf-mcp.ps1` 检查当前环境及两个工具入口。共享 uv 缓存可能被其他项目引用，独立管理。
+
+## 使用
 
 ```powershell
-.\scripts\smoke-pdf-mcp.ps1 -InputPdf "C:\path\paper.pdf"
+.\scripts\convert-pdf.ps1 -InputPdf "E:\资料\示例.pdf" -OutputDirectory "E:\PDFData\ocr\示例"
+.\scripts\smoke-pdf-mcp.ps1 -InputPdf "E:\资料\示例.pdf"
 ```
 
-`smoke-mcp.ps1` 与 `e2e-test.ps1` 只测试可选的 PaddleOCR GPU 备用后端，CPU 轻量安装不会包含该后端。
+首次接入 Codex 时运行 `.\scripts\register-codex.ps1`，已有注册需更新时加 `-Force` 并重启客户端。服务名为 `mineru_pdf_local`，在本机离线解析电子版、扫描版和混合 PDF，保留页码和图片。原有 `pdf_to_markdown(input_pdf, output_directory=None)` 单文件调用保持不变。新工具 `pdf_batch_to_markdown(input_pdfs, output_directory=None)` 接受本地路径列表，按输入顺序返回各文件的状态、耗时和 Markdown 路径或错误。一个文件失败会继续处理后续文件。
 
-安装完成后注册到 Codex：
+## 批量转换和显存释放
 
 ```powershell
-.\scripts\register-codex.ps1
+$files = (Get-ChildItem 'E:\资料' -File -Filter '*.pdf').FullName
+.\scripts\convert-pdf.ps1 -InputPdf $files -OutputDirectory 'E:\PDFData\ocr\教材'
+.\scripts\convert-pdf.ps1 -Release
 ```
 
-如果已存在同名 MCP，显式覆盖：
+- 多个 PDF 按顺序共用一个本地 GPU 进程。每个文件单独缓存，输出根目录下按文件名和内容散列分目录，允许不同目录的同名 PDF。PowerShell 只传一个路径时保留原单文件输出规则。批次有失败时命令行返回非零退出码。MCP 单次调用超时为 30 分钟，更长的批次建议用 PowerShell。
+- 命令行与 MCP 通过 Windows 本机命名管道共用模型。首次未命中缓存时启动，最后一次推理结束后默认空闲 **300 秒**退出。读取缓存不会启动进程或延长保留时间。关闭宿主后进程也可能提前退出，下次按需启动。运行时状态和诊断日志保存在已忽略的 `output` 目录。
+- 训练前运行上面的 `-Release`，等待当前推理完成后请求释放。可用 `nvidia-smi` 确认显存已归还。命令行可在转换前设置 `$env:PDF_MCP_IDLE_SECONDS = "120"`。MCP 需在启动环境中设置。范围为 0 到 86400 秒，0 表示每份转换后立即退出。
+- 本机验证使用 RTX 5090 和四份不同的两页教材片段。两次冷启动分别耗时 12.391 和 12.453 秒，同一进程处理下一份分别为 1.906 和 1.813 秒，其中一次由 MCP 切换到命令行。临时设置空闲 12 秒，退出后可用显存由 22502 MiB 恢复到 32187 MiB。样本内容不同，耗时仅供估算短文档的启动开销。
 
-```powershell
-.\scripts\register-codex.ps1 -Force
-```
+## 输出与追溯
 
-注册后重启 Codex，使新 MCP 出现在可用工具列表中。
+- 默认写入 `E:\PDFData\ocr\mineru-4.3\文件名-散列前缀\`。显式指定同一目录时，同名文件共用输出路径。为不同版本分配独立目录。
+- MCP 返回 Markdown 绝对路径和 `ready`。这表示导出与页码检查通过，工艺参数、单位和表头对应关系仍需对照原页核实。
+- 采用官方完整分页视图，保留图片资源，每页添加用于来源追溯的 `<!-- pdf-page: 1; page-label: 1 -->`。页码对应输入 PDF 的物理顺序。截取的 PDF 仍需记录原书起始页。分页视图保留各页内容，跨页表格可能分开呈现。
+- `.pdf_mcp` 存放来源 SHA-256、解析配置、页数、图片清单和 Markdown 散列。命中缓存前检查输入、配置、页码、正文散列和图片存在性。失败时查看该目录中的日志。旧版缓存不参与命中。
+- 本地代码不更改识别文字、公式、表格或识别结果的排序，也不自动重跑其他模型。历史样本应保留原 OCR 文件，避免新版输出覆盖。
 
-服务只提供一个 `pdf_to_markdown` 工具，调用方无需选择设备、后端、OCR 或混合模式。GPU 设备会优先使用 Hybrid，只把需要视觉理解的布局、公式、表格和图像区域送入 GPU；CPU 设备使用低资源的 Pipeline。若 MinerU 环境不存在但本地 PaddleOCR 可用，则使用 PaddleOCR 备用流程。
-
-MCP 返回保持精简：正常情况下只返回最终 Markdown 路径和 `ready` 状态；只有自动流程仍存在实质歧义时，才额外返回一个统一复核文件。字符数、模型名称、公式数量和中间文件等诊断信息不会暴露给常规调用端。
-
-## 手动启动
-
-```powershell
-.\scripts\run-mcp.ps1
-```
-
-该命令使用 STDIO 协议；启动后终端看起来没有输出是正常现象，通常由 Codex 自动拉起，不需要日常手动运行。
-
-也可以从项目中直接转换 PDF，并把 Markdown 与图片保存到 `output/pdf/`：
-
-```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf"
-```
-
-转换命令默认自动选择设备与引擎，并继续执行文字层质量校验。只有 GPU Paddle 备用流程会额外执行 `PP-FormulaNet_plus-L` 二阶段公式处理。CPU Pipeline 自带公式与表格识别，但不会运行 VLM 图表理解。只有仍有歧义的内容才会生成 `conversion_review.md`。
-
-输出目录中的主要文件为：
-
-- `<名称>.md`：最终 Markdown，也是 MCP 返回的结果。
-- `images/`：只保存最终 Markdown 实际引用的本地图片。
-- `conversion_review.md`：仅在确实需要人工复核时生成。
-
-缓存和溯源信息保存在隐藏的 `.pdf_mcp/` 目录中。进行内容搜索或建立向量索引时只需摄取 Markdown 与其中引用的图片，并排除 `.pdf_mcp/`，避免元数据产生无关命中。
-
-成功转换默认会清理 MinerU 工作目录、日志、原始 OCR 对照、原生文本对照和文字质量报告。失败转换仍保留已有日志和中间产物，便于排错。需要完整调试产物时，在启动 MCP 或手动转换前设置：
-
-```powershell
-$env:PDF_MCP_KEEP_DEBUG_ARTIFACTS = "1"
-```
-
-调试模式会额外保留 `mineru_work/`、MinerU 日志、`<名称>.ocr.raw.md`、`<名称>.native.txt` 和 `text_quality_report.json`。关闭调试模式可设为 `0` 或删除该环境变量。
-
-MinerU 输出的 Markdown 会在每个 PDF 页边界加入不影响渲染的 HTML 注释，例如：
-
-```html
-<!-- pdf-page: 11; page-label: 1 -->
-```
-
-`pdf-page` 是从 1 开始的 PDF 文件页序号；`page-label` 优先使用 PDF 内嵌的原始页标签（如 `iii` 或 `1`），缺失时回退到文件页序号。页标记是唯一公开的页码来源，程序化按页处理时可在分块前解析这些注释。
-
-学术论文若需要保留曲线图原图而不是转成 HTML 数据表：
-
-```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -PreserveCharts
-```
-
-需要复现未经二阶段处理的原始输出时：
-
-```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -SkipFormulaRepair
-```
-
-命令行诊断时可固定后端：
-
-```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -Backend mineru
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -Backend paddle
-```
-
-也可固定设备；省略时使用 `auto`：
-
-```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -Device cpu
-.\scripts\convert-pdf.ps1 -InputPdf "C:\path\paper.pdf" -Device gpu
-```
-
-## MCP 配置
-
-自适应运行时使用以下核心环境变量：
-
-```text
-PDF_MCP_BACKEND=auto
-PDF_MCP_DEVICE=auto
-```
-
-`PDF_MCP_DEVICE` 支持 `auto|cpu|gpu`，`PDF_MCP_BACKEND` 支持 `auto|mineru|paddle`。强制 `cpu` 时 MinerU 固定使用 Pipeline；强制 `gpu` 但 CUDA 运行时不可用时会明确报错，不会静默降级。PaddleOCR 备用进程仍由程序内部设置 `PaddleOCR-VL-1.6`、`local` 和实际设备。
-
-注册脚本会把 Codex 的启动超时设为 30 秒、工具调用超时设为 1800 秒，以容纳首次模型下载和较长 PDF 的识别。
-
-Codex 中只注册 `paddleocr_pdf_local`。其 `pdf_to_markdown` 参数为：
-
-- `input_pdf`：必填，本地 PDF 绝对路径。
-- `output_directory`：可选；省略时写入本项目的 `output/pdf/`。
-
-图表保留、Hybrid effort、设备和后端选择不是 MCP 参数，而是服务的自动流程。可通过服务进程环境变量覆盖默认值，命令行诊断也可使用 `-Device` 和 `-Backend`。GPU 路线默认在回环地址上管理一个惰性启动、预热后的 MinerU API；也可用 `PDF_MCP_MINERU_API_URL=http://127.0.0.1:8000` 复用自行管理的服务。`PDF_MCP_MINERU_IDLE_TIMEOUT_SECONDS` 可调整 GPU 模型空闲回收时间，默认 `300` 秒，设为 `0` 表示在 MCP 生命周期内保持常驻；CPU Pipeline 不使用该常驻服务。`PDF_MCP_KEEP_DEBUG_ARTIFACTS=1` 可在成功后保留完整诊断产物，默认不保留。
-
-返回示例：
-
-```json
-{
-  "markdown": "C:\\output\\paper.md",
-  "status": "ready"
-}
-```
-
-若自动检查仍发现歧义：
-
-```json
-{
-  "markdown": "C:\\output\\paper.md",
-  "status": "review_required",
-  "review": "C:\\output\\conversion_review.md"
-}
-```
-
-## 数据与隐私
-
-MinerU Hybrid、MinerU Pipeline 与 PaddleOCR `local` 模式都在本机执行。第一次运行仍需要联网下载 Python 包和模型；模型缓存完成后，输入 PDF 不会发送到外部 API。
-
-## 目录约定
-
-- `output/`：可用于保存转换结果，默认被 Git 忽略。
-- `models/`：可用于放置手动管理的模型，默认被 Git 忽略。
-- `.venv/`：由 `uv` 管理的隔离环境。
-
-增强 PDF MCP 是一层轻量包装；转换仍在独立子进程中运行。GPU 路线会复用 MinerU API 和已预热模型，RTX 5090 上热模型约占 20 GB 显存，默认空闲 5 分钟后释放。CPU 路线不加载 VLM，安装体积和运行资源更低，但复杂页面处理速度与图表理解能力弱于 GPU Hybrid。正在处理或排队的请求不会被空闲定时器中断；同一输出目录的并发请求会串行合并，已完成的相同转换直接命中对应设备路线的缓存。
+[官方解析档位](https://opendatalab.github.io/MinerU/usage/tiers/) · [MinerU 4.3.0](https://pypi.org/project/mineru/4.3.0/)

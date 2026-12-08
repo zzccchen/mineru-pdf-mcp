@@ -1,28 +1,29 @@
 [project]
-name = "paddleocr-vl-mcp-runtime"
-version = "0.2.0"
-description = "Adaptive CPU/GPU native-Windows PDF-to-Markdown MCP"
+name = "mineru-standard-mcp"
+version = "1.0.0"
+description = "Local Windows PDF conversion with MinerU Standard"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mcp>=1.5.0,<2",
-    "pypdfium2>=4.30.0,<6",
-]
-
-[project.optional-dependencies]
-paddle-gpu = [
-    "nvidia-cudnn-cu12>=9,<10",
-    "paddleocr-mcp[local]>=0.8.5",
-    "paddlepaddle-gpu==3.3.0",
+    "filelock>=3.16",
+    "mcp>=1.5,<2",
+    "mineru[full]==4.3.0",
+    "lmdeploy==0.18.0",
+    "pypdf>=6",
+    "torch==2.10.0+cu128",
+    "torchvision==0.25.0+cu128",
 ]
 
 [tool.uv]
 package = false
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
 
 [[tool.uv.index]]
-name = "paddle-cu129"
-url = "https://www.paddlepaddle.org.cn/packages/stable/cu129/"
+name = "cu128"
+url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
 [tool.uv.sources]
-paddlepaddle-gpu = { index = "paddle-cu129" }
+torch = { index = "cu128" }
+torchvision = { index = "cu128" }
+lmdeploy = { url = "https://files.pythonhosted.org/packages/77/d0/e2642c425be45809bb2059e77ae7aefdb503292cd9bd04d73b510552d320/lmdeploy-0.18.0-cp312-cp312-win_amd64.whl" }

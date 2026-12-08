@@ -1,69 +1,34 @@
-from __future__ import annotations
-
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pdf_mcp_server
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
-
-from pdf_mcp_server import _public_summary  # noqa: E402
-
-
-class McpContractTests(unittest.TestCase):
-    def test_ready_response_is_minimal(self) -> None:
-        result = _public_summary(
-            {
-                "markdown": "C:/output/final.md",
-                "quality_status": "ready",
-                "characters": 1000,
-                "images": 4,
-                "formula_report": "C:/output/formulas.json",
-                "review": None,
-            }
-        )
-
+class ToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mcp_surface(self):
+        self.assertEqual(pdf_mcp_server.mcp.name, "MinerU · 本地 PDF 转 Markdown")
+        self.assertIn("本机离线", pdf_mcp_server.mcp.instructions)
+        tools = await pdf_mcp_server.mcp.list_tools()
+        for tool in tools:
+            self.assertIn("MinerU", tool.description)
         self.assertEqual(
-            result, {"markdown": "C:/output/final.md", "status": "ready"}
+            {t.name for t in tools}, {"pdf_to_markdown", "pdf_batch_to_markdown"}
         )
-
-    def test_review_path_is_exposed_only_when_needed(self) -> None:
-        result = _public_summary(
-            {
-                "markdown": "C:/output/final.md",
-                "quality_status": "review_required",
-                "review": "C:/output/conversion_review.md",
-            }
-        )
-
+        by_name = {t.name: t for t in tools}
         self.assertEqual(
-            result,
-            {
-                "markdown": "C:/output/final.md",
-                "status": "review_required",
-                "review": "C:/output/conversion_review.md",
-            },
+            set(by_name["pdf_batch_to_markdown"].inputSchema["properties"]),
+            {"input_pdfs", "output_directory"},
         )
-
-    def test_internal_page_metadata_is_not_exposed(self) -> None:
-        result = _public_summary(
-            {
-                "markdown": "C:/output/final.md",
-                "page_map": "C:/output/page_map.json",
-                "quality_status": "ready",
-                "review": None,
-            }
-        )
-
         self.assertEqual(
-            result,
-            {
-                "markdown": "C:/output/final.md",
-                "status": "ready",
-            },
+            set(by_name["pdf_to_markdown"].inputSchema["properties"]),
+            {"input_pdf", "output_directory"},
         )
+        self.assertIn("Standard", by_name["pdf_to_markdown"].description)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    @patch("pdf_mcp_server.convert")
+    async def test_output_directory(self, convert):
+        pdf_mcp_server.pdf_to_markdown("example.pdf", "export")
+        convert.assert_called_once_with(Path("example.pdf"), Path("export"))

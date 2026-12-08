@@ -10,7 +10,7 @@ from mcp.client.stdio import stdio_client
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Smoke-test the enhanced PDF MCP.")
+    parser = argparse.ArgumentParser(description="Smoke-test the MinerU PDF MCP.")
     parser.add_argument(
         "--input",
         type=Path,
@@ -21,7 +21,7 @@ def parse_args() -> argparse.Namespace:
 
 async def main(input_pdf: Path | None) -> None:
     project_root = Path(__file__).resolve().parents[1]
-    python_exe = project_root / ".venv" / "Scripts" / "python.exe"
+    python_exe = project_root / ".venv-standard" / "Scripts" / "python.exe"
     launcher = project_root / "scripts" / "pdf_mcp_server.py"
     server = StdioServerParameters(
         command=str(python_exe),
@@ -35,16 +35,23 @@ async def main(input_pdf: Path | None) -> None:
             write_stream,
             read_timeout_seconds=timedelta(seconds=1800 if input_pdf else 30),
         ) as session:
-            await session.initialize()
+            info = await session.initialize()
+            if (
+                info.serverInfo.name != "MinerU · 本地 PDF 转 Markdown"
+                or "Standard" not in (info.instructions or "")
+            ):
+                raise RuntimeError("Unexpected MinerU service name or instructions")
             tools = await session.list_tools()
 
             names = [tool.name for tool in tools.tools]
-            print(
-                f"Enhanced PDF MCP initialized successfully. Tools: {', '.join(names)}"
+            print(f"MinerU PDF MCP initialized successfully. Tools: {', '.join(names)}")
+            if sorted(names) != ["pdf_batch_to_markdown", "pdf_to_markdown"]:
+                raise RuntimeError(f"Unexpected MinerU PDF MCP tools: {names}")
+            schema_properties = set(
+                next(t for t in tools.tools if t.name == "pdf_to_markdown").inputSchema[
+                    "properties"
+                ]
             )
-            if names != ["pdf_to_markdown"]:
-                raise RuntimeError(f"Unexpected enhanced PDF MCP tools: {names}")
-            schema_properties = set(tools.tools[0].inputSchema.get("properties", {}))
             expected_properties = {"input_pdf", "output_directory"}
             if schema_properties != expected_properties:
                 raise RuntimeError(
@@ -68,8 +75,14 @@ async def main(input_pdf: Path | None) -> None:
                         for item in result.content
                         if getattr(item, "type", None) == "text"
                     )
-                    raise RuntimeError(details or "Enhanced PDF MCP conversion failed.")
-                print("Enhanced PDF MCP conversion completed successfully.")
+                    raise RuntimeError(details or "MinerU PDF MCP conversion failed.")
+                data = result.structuredContent or {}
+                if (
+                    data.get("status") != "ready"
+                    or not Path(data["markdown"]).is_file()
+                ):
+                    raise RuntimeError(f"Invalid MCP result: {data}")
+                print(data)
 
 
 if __name__ == "__main__":

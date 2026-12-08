@@ -5,9 +5,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$pythonExe = Join-Path $projectRoot ".venv\Scripts\python.exe"
+$pythonExe = Join-Path $projectRoot ".venv-standard\Scripts\python.exe"
 $launcher = Join-Path $PSScriptRoot "pdf_mcp_server.py"
-$serverName = "paddleocr_pdf_local"
+$serverName = "mineru_pdf_local"
 
 if (-not (Test-Path -LiteralPath $pythonExe)) {
     throw "The local PDF MCP runtime is not installed. Run .\scripts\setup.ps1 first."
@@ -30,7 +30,7 @@ if ($alreadyExists) {
 
 & codex mcp add $serverName -- $pythonExe $launcher
 if ($LASTEXITCODE -ne 0) {
-    throw "Failed to register enhanced PaddleOCR PDF MCP with Codex."
+    throw "Failed to register MinerU Standard PDF MCP with Codex."
 }
 
 $configPath = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".codex\config.toml"
@@ -56,6 +56,6 @@ if ($sectionText -notmatch "(?m)^startup_timeout_sec\s*=") {
 }
 
 Write-Host "Registered '$serverName' with Codex."
-Write-Host "The pdf_to_markdown tool automatically selects MinerU GPU Hybrid or CPU Pipeline."
+Write-Host "Local MinerU 4.3 Standard: pdf_to_markdown and pdf_batch_to_markdown."
 Write-Host "Configured startup_timeout_sec = 30 and tool_timeout_sec = 1800."
 Write-Host "Restart Codex to load the new MCP server."
