@@ -9,7 +9,7 @@ import pdf_mcp_server
 
 class ToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_surface(self):
-        self.assertEqual(pdf_mcp_server.mcp.name, "MinerU · 本地 PDF 转 Markdown")
+        self.assertEqual(pdf_mcp_server.mcp.name, "mineru-pdf-mcp")
         self.assertIn("本机离线", pdf_mcp_server.mcp.instructions)
         tools = await pdf_mcp_server.mcp.list_tools()
         for tool in tools:

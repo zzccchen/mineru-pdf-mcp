@@ -45,7 +45,7 @@
 .\scripts\smoke-pdf-mcp.ps1 -InputPdf "E:\资料\示例.pdf"
 ```
 
-首次接入 Codex 时运行 `.\scripts\register-codex.ps1`，已有注册需更新时加 `-Force` 并重启客户端。服务名为 `mineru_pdf_local`，在本机离线解析电子版、扫描版和混合 PDF，保留页码和图片。原有 `pdf_to_markdown(input_pdf, output_directory=None)` 单文件调用保持不变。新工具 `pdf_batch_to_markdown(input_pdfs, output_directory=None)` 接受本地路径列表，按输入顺序返回各文件的状态、耗时和 Markdown 路径或错误。一个文件失败会继续处理后续文件。
+首次接入 Codex 时运行 `.\scripts\register-codex.ps1`，已有注册需更新时加 `-Force` 并重启客户端。服务名为 `mineru-pdf-mcp`，在本机离线解析电子版、扫描版和混合 PDF，保留页码和图片。原有 `pdf_to_markdown(input_pdf, output_directory=None)` 单文件调用保持不变。新工具 `pdf_batch_to_markdown(input_pdfs, output_directory=None)` 接受本地路径列表，按输入顺序返回各文件的状态、耗时和 Markdown 路径或错误。一个文件失败会继续处理后续文件。
 
 ## 批量转换和显存释放
 

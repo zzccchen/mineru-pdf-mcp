@@ -4,7 +4,7 @@ from mcp.server.fastmcp import FastMCP
 from convert_pdf import convert, convert_batch
 
 mcp = FastMCP(
-    "MinerU · 本地 PDF 转 Markdown",
+    "mineru-pdf-mcp",
     instructions=(
         "使用 MinerU 4.3 Standard 在本机离线解析电子版、扫描版和混合 PDF。"
         "自动选择原生文字层或 OCR，提取正文、表格和公式，保留图片与 PDF 页码。"

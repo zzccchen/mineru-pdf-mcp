@@ -36,9 +36,8 @@ async def main(input_pdf: Path | None) -> None:
             read_timeout_seconds=timedelta(seconds=1800 if input_pdf else 30),
         ) as session:
             info = await session.initialize()
-            if (
-                info.serverInfo.name != "MinerU · 本地 PDF 转 Markdown"
-                or "Standard" not in (info.instructions or "")
+            if info.serverInfo.name != "mineru-pdf-mcp" or "Standard" not in (
+                info.instructions or ""
             ):
                 raise RuntimeError("Unexpected MinerU service name or instructions")
             tools = await session.list_tools()

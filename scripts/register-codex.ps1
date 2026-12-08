@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $pythonExe = Join-Path $projectRoot ".venv-standard\Scripts\python.exe"
 $launcher = Join-Path $PSScriptRoot "pdf_mcp_server.py"
-$serverName = "mineru_pdf_local"
+$serverName = "mineru-pdf-mcp"
 
 if (-not (Test-Path -LiteralPath $pythonExe)) {
     throw "The local PDF MCP runtime is not installed. Run .\scripts\setup.ps1 first."
