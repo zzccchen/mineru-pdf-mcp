@@ -1,5 +1,5 @@
 [project]
-name = "mineru-standard-mcp"
+name = "mineru-pdf-mcp"
 version = "1.0.0"
 description = "Local Windows PDF conversion with MinerU Standard"
 readme = "README.md"

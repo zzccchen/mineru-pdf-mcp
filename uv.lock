@@ -1063,7 +1063,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mineru-standard-mcp"
+name = "mineru-pdf-mcp"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

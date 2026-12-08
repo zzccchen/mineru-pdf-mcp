@@ -1,10 +1,10 @@
-# MinerU · 本地 PDF 转 Markdown
+# mineru-pdf-mcp · 本地 PDF 转 Markdown
 
 在 Windows x64 上使用 MinerU 4.3.0 Standard。小模型使用 Torch，视觉模型为 MinerU2.5-Pro-2605-1.2B，推理引擎为 LMDeploy 0.18.0。程序直接调用官方 `parse(tier="standard", ocr_mode="auto")`，由 MinerU 判断如何使用 PDF 文字层和 OCR。
 
 ## 安装和检查
 
-本机目标环境为 RTX 5090、CUDA Toolkit、Python 3.12 和 uv。请在此目录运行以下 PowerShell 命令。
+本机目标环境为 RTX 5090、CUDA Toolkit、Python 3.12 和 uv。已有仓库请在 `mineru-pdf-mcp` 目录运行以下 PowerShell 命令。首次安装可先用 `git clone https://github.com/zzccchen/mineru-pdf-mcp.git` 获取代码。
 
 ```powershell
 .\scripts\setup.ps1
