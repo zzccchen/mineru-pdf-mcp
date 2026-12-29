@@ -33,7 +33,7 @@ async def main(input_pdf: Path | None) -> None:
         async with ClientSession(
             read_stream,
             write_stream,
-            read_timeout_seconds=timedelta(seconds=1800 if input_pdf else 30),
+            read_timeout_seconds=timedelta(seconds=86400 if input_pdf else 30),
         ) as session:
             info = await session.initialize()
             if info.serverInfo.name != "mineru-pdf-mcp" or "Standard" not in (

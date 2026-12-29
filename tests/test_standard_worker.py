@@ -24,7 +24,9 @@ class WorkerTests(unittest.TestCase):
                 worker, STATE=self.root / "worker.json", LOCK=self.root / "worker.lock"
             )
         )
-        self.extract = self.enterContext(patch.object(worker, "extract"))
+        self.extract = self.enterContext(
+            patch.object(worker.Scheduler, "extract", return_value=[""])
+        )
         self.enterContext(patch.dict(os.environ, {"PDF_MCP_IDLE_SECONDS": "1"}))
         self.thread = Thread(target=worker.serve, daemon=True)
         self.thread.start()
@@ -61,7 +63,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_no_idle_timeout_during_inference(self):
         self.request()
-        self.extract.side_effect = lambda *args: time.sleep(1.15)
+        self.extract.side_effect = lambda *args: time.sleep(1.15) or [""]
         self.request()
         self.assertTrue(worker.STATE.exists())
 
@@ -70,4 +72,13 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.request()
         self.assertIn("invalid PDF", (self.root / "error.log").read_text("utf8"))
+        self.assertFalse(worker.STATE.exists())
+
+    def test_batch_individual_errors(self):
+        async def process(jobs):
+            return ["", "bad PDF"]
+
+        self.extract.side_effect = process
+        jobs = [(self.root / f"{n}.pdf", self.root, "assets") for n in range(2)]
+        self.assertEqual(worker.run_group(jobs), ["", "bad PDF"])
         self.assertFalse(worker.STATE.exists())

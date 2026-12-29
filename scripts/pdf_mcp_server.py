@@ -36,7 +36,7 @@ def pdf_batch_to_markdown(
 
     input_pdfs 为路径列表，output_directory 可指定输出根目录。每份文件使用独立子目录。
     按输入顺序返回各文件的状态、耗时和 Markdown 路径或错误。单份失败后继续处理。
-    预计超过 30 分钟的批次请使用命令行。
+    预计超过 24 小时的批次请使用命令行。
     """
     return {
         "results": convert_batch(

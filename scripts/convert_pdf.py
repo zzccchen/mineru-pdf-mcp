@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Lock
+from queue import SimpleQueue
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 import tempfile
 
 from filelock import FileLock
-from mineru_backend import MODEL_DIR
-from standard_worker import run_worker, stop_worker
+from mineru_backend import MODEL_DIR, MAX_FILES
+from standard_worker import run_worker, stop_worker, run_group, CALL_TIMEOUT
 from page_mapping import markdown_has_page_markers, PAGE_MARKER_PATTERN
 
-PROFILE = "mineru-4.3.0-standard-auto-lmdeploy-0.18.0-v2"
+PROFILE = "mineru-4.3.0-standard-auto-lmdeploy-0.18.0-native-v3"
 
 
 def digest(path: Path) -> str:
@@ -23,7 +27,11 @@ def digest(path: Path) -> str:
 
 
 def convert(
-    source: Path, output: Path | None = None, *, batch_root: Path | None = None
+    source: Path,
+    output: Path | None = None,
+    *,
+    batch_root: Path | None = None,
+    submit=None,
 ) -> dict[str, str]:
     source = source.expanduser().resolve()
     if source.suffix.lower() != ".pdf" or not source.is_file():
@@ -34,21 +42,21 @@ def convert(
         for p in MODEL_DIR.glob("MinerU*/.mineru*")
         if p.is_file()
     }
-    dest = (
-        (
-            output
-            or (batch_root or Path("E:/PDFData/ocr/mineru-4.3"))
-            / f"{source.stem}-{key[:12]}"
+    dest = Path(
+        os.path.abspath(
+            (
+                output
+                or (batch_root or Path("E:/PDFData/ocr/mineru-4.3"))
+                / f"{source.stem}-{key[:12]}"
+            ).expanduser()
         )
-        .expanduser()
-        .resolve()
     )
     meta = dest / ".pdf_mcp"
     meta.mkdir(parents=True, exist_ok=True)
     md = dest / (source.stem + ".md")
     manifest = meta / (source.stem + ".json")
     response = {"markdown": str(md), "status": "ready"}
-    with FileLock(str(manifest.with_suffix(".lock")), timeout=1800):
+    with FileLock(str(manifest.with_suffix(".lock")), timeout=CALL_TIMEOUT):
         if manifest.exists():
             try:
                 old = json.loads(manifest.read_text("utf-8"))
@@ -66,7 +74,7 @@ def convert(
         log = meta / (source.stem + ".log")
         with tempfile.TemporaryDirectory(dir=meta) as scratch:
             stage = Path(scratch)
-            run_worker(source, stage, "assets-" + key[:16], log)
+            (submit or run_worker)(source, stage, "assets-" + key[:16], log)
             result = stage / "result.md"
             count = len(PAGE_MARKER_PATTERN.findall(result.read_text("utf-8")))
             if not markdown_has_page_markers(result, count) or digest(source) != key:
@@ -100,21 +108,49 @@ def convert_batch(sources: list[Path], output: Path | None = None) -> list[dict]
     """Use a separate directory per input, including files with the same name."""
     if not sources:
         raise ValueError("At least one PDF is required")
-    results = []
-    for source in sources:
+    # Only cache misses join the GPU queue. Each thread owns its output lock
+    # and staging area until its own result is published.
+    pending = SimpleQueue()
+    dispatch = Lock()
+
+    def submit(source, stage, base, log):
+        future = Future()
+        pending.put(((source, stage, base), future))
+        with dispatch:
+            if not future.done():
+                time.sleep(0.04)
+                batch = []
+                while not pending.empty():
+                    batch.append(pending.get())
+                try:
+                    errors = run_group([job for job, _ in batch])
+                    if len(errors) != len(batch):
+                        raise RuntimeError("MinerU returned an incomplete batch")
+                except Exception as exc:
+                    for _, f in batch:
+                        f.set_exception(exc)
+                else:
+                    for (_, f), error in zip(batch, errors, strict=True):
+                        f.set_result(error)
+        error = future.result()
+        if error:
+            log.write_text(error, "utf8")
+            raise RuntimeError(f"MinerU conversion failed. See {log}")
+
+    def process(source):
         started = time.monotonic()
         try:
-            result = convert(source, batch_root=output)
+            result = convert(source, batch_root=output, submit=submit)
         except Exception as exc:
             result = {"status": "failed", "error": str(exc)}
-        results.append(
-            dict(
-                input_pdf=str(source),
-                **result,
-                seconds=round(time.monotonic() - started, 3),
-            )
+        return dict(
+            input_pdf=str(source),
+            **result,
+            seconds=round(time.monotonic() - started, 3),
         )
-    return results
+
+    with ThreadPoolExecutor(max_workers=MAX_FILES) as pool:
+        return list(pool.map(process, sources))
 
 
 if __name__ == "__main__":

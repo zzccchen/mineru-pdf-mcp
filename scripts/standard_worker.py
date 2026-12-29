@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from multiprocessing.connection import Client, Listener
 import os
@@ -13,14 +14,14 @@ import time
 import traceback
 
 from filelock import FileLock
-from mineru_backend import _mineru_environment, extract
+from mineru_backend import _mineru_environment, Scheduler, MAX_FILES
 
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".venv-standard/Scripts/python.exe"
 STATE = ROOT / "output/standard-worker.json"
 LOCK = ROOT / "output/standard.lock"
 LOG = ROOT / "output/standard-worker.log"
-TIMEOUT = 1740
+CALL_TIMEOUT = 86400
 
 
 def connect():
@@ -52,11 +53,18 @@ def start():
 
 
 def run_worker(source: Path, stage: Path, asset_base: str, log: Path) -> None:
+    error = run_group([(source, stage, asset_base)])[0]
+    if error:
+        log.write_text(error, "utf-8")
+        raise RuntimeError(f"MinerU conversion failed. See {log}")
+
+
+def run_group(jobs):
     idle = int(os.environ.get("PDF_MCP_IDLE_SECONDS", "300"))
     if not 0 <= idle <= 86400:
         raise ValueError("PDF_MCP_IDLE_SECONDS must be between 0 and 86400")
     STATE.parent.mkdir(exist_ok=True)
-    with FileLock(str(LOCK), timeout=1800):
+    with FileLock(str(LOCK), timeout=CALL_TIMEOUT):
         try:
             conn = connect()
         except (FileNotFoundError, ConnectionError):
@@ -64,23 +72,18 @@ def run_worker(source: Path, stage: Path, asset_base: str, log: Path) -> None:
             conn = start()
         try:
             with conn:
-                conn.send_bytes(
-                    json.dumps([str(source), str(stage), asset_base, idle]).encode()
-                )
-                if not conn.poll(TIMEOUT + 5):
+                conn.send_bytes(json.dumps([jobs, idle], default=str).encode())
+                if not conn.poll(CALL_TIMEOUT + 10):
                     raise TimeoutError(f"MinerU timed out. See {LOG}")
-                error = conn.recv_bytes().decode()
+                return json.loads(conn.recv_bytes())
         except (EOFError, ConnectionError) as exc:
             raise RuntimeError(f"MinerU worker stopped. See {LOG}") from exc
-        if error:
-            log.write_text(error, "utf-8")
-            raise RuntimeError(f"MinerU conversion failed. See {log}")
 
 
 def stop_worker(cancelled: Event | None = None) -> None:
     """Ask an idle worker to exit. Never interrupt an active conversion."""
     STATE.parent.mkdir(exist_ok=True)
-    with FileLock(str(LOCK), timeout=1800):
+    with FileLock(str(LOCK), timeout=CALL_TIMEOUT):
         if STATE.exists() and not (cancelled and cancelled.is_set()):
             try:
                 with connect() as conn:
@@ -92,7 +95,11 @@ def stop_worker(cancelled: Event | None = None) -> None:
 
 def serve() -> None:
     key = secrets.token_bytes(32)
-    with Listener(family="AF_PIPE", authkey=key) as listener:
+    scheduler = Scheduler()
+    with (
+        asyncio.Runner() as runner,
+        Listener(family="AF_PIPE", authkey=key) as listener,
+    ):
         info = dict(pipe=listener.address, key=key.hex(), pid=os.getpid())
         temp = STATE.with_suffix(".tmp")
         temp.write_text(json.dumps(info), "utf-8")
@@ -113,21 +120,28 @@ def serve() -> None:
                     STATE.unlink(missing_ok=True)
                     conn.send_bytes(b"")
                     return
-                source, stage, asset_base, idle = json.loads(request)
-                watchdog = Timer(TIMEOUT, os._exit, args=(124,))
+                data = json.loads(request)
+                legacy = len(data) == 4
+                jobs, idle = ([data[:3]], data[3]) if legacy else data
+                if not 1 <= len(jobs) <= MAX_FILES:
+                    raise ValueError("Invalid job count")
+                watchdog = Timer(CALL_TIMEOUT, os._exit, args=(124,))
                 watchdog.daemon = True
                 watchdog.start()
                 try:
-                    extract(Path(source), Path(stage), asset_base)
-                    error = ""
+                    inputs = [
+                        (Path(src), Path(stage), base) for src, stage, base in jobs
+                    ]
+                    errors = runner.run(scheduler.extract(inputs))
                 except Exception:
-                    error = traceback.format_exc()
+                    errors = [traceback.format_exc()] * len(jobs)
                 finally:
                     watchdog.cancel()
-                if not idle or error:
+                retire = not idle or any(errors)
+                if retire:
                     STATE.unlink(missing_ok=True)
-                conn.send_bytes(error.encode())
-                if not idle or error:
+                conn.send_bytes((errors[0] if legacy else json.dumps(errors)).encode())
+                if retire:
                     return
 
 

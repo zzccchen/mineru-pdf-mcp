@@ -46,7 +46,7 @@ $sectionText = $configText.Substring($sectionStart, $sectionEnd - $sectionStart)
 if ($sectionText -notmatch "(?m)^startup_timeout_sec\s*=") {
     $newline = if ($configText.Contains("`r`n")) { "`r`n" } else { "`n" }
     $insertAt = $configText.IndexOf($newline, $sectionStart, [StringComparison]::Ordinal) + $newline.Length
-    $timeoutConfig = "startup_timeout_sec = 30${newline}tool_timeout_sec = 1800${newline}"
+    $timeoutConfig = "startup_timeout_sec = 30${newline}tool_timeout_sec = 86400${newline}"
     $configText = $configText.Insert($insertAt, $timeoutConfig)
     [System.IO.File]::WriteAllText(
         $configPath,
@@ -57,5 +57,5 @@ if ($sectionText -notmatch "(?m)^startup_timeout_sec\s*=") {
 
 Write-Host "Registered '$serverName' with Codex."
 Write-Host "Local MinerU 4.3 Standard: pdf_to_markdown and pdf_batch_to_markdown."
-Write-Host "Configured startup_timeout_sec = 30 and tool_timeout_sec = 1800."
+Write-Host "Configured startup_timeout_sec = 30 and tool_timeout_sec = 86400."
 Write-Host "Restart Codex to load the new MCP server."

@@ -85,9 +85,17 @@ class StandardTests(unittest.TestCase):
                 page_marker(1, "1") + "\n" + source.read_text(), "utf8"
             )
 
+        seen = []
+
+        def group(jobs):
+            for job in jobs:
+                seen.append(job[0])
+                fake(*job, None)
+            return [""] * len(jobs)
+
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("convert_pdf.run_worker", side_effect=fake) as run,
+            patch("convert_pdf.run_group", side_effect=group),
         ):
             root = Path(tmp)
             a, b = [root / folder / "book.pdf" for folder in ("a", "b")]
@@ -102,4 +110,4 @@ class StandardTests(unittest.TestCase):
             )
             self.assertNotEqual(items[0]["markdown"], items[2]["markdown"])
             self.assertEqual(items[0]["markdown"], items[3]["markdown"])
-            self.assertEqual(run.call_count, 2)
+            self.assertCountEqual(seen, [a, b])
