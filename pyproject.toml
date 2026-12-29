@@ -1,10 +1,13 @@
 [project]
 name = "mineru-pdf-mcp"
 version = "1.0.0"
-description = "Local Windows PDF conversion with MinerU Standard"
+description = "Offline PDF-to-Markdown MCP server and CLI for Windows using MinerU Standard"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "docvortex==0.7.2",
     "filelock>=3.16",
     "mcp>=1.5,<2",
     "mineru[full]==4.3.0",
@@ -12,6 +15,19 @@ dependencies = [
     "pypdf>=6",
     "torch==2.10.0+cu128",
     "torchvision==0.25.0+cu128",
+]
+
+[project.urls]
+Repository = "https://github.com/zzccchen/mineru-pdf-mcp"
+Issues = "https://github.com/zzccchen/mineru-pdf-mcp/issues"
+
+# Run the contract, cache, scheduler and named-pipe tests without CUDA or weights.
+[dependency-groups]
+test = [
+    "filelock>=3.16",
+    "mcp>=1.5,<2",
+    "pypdf>=6",
+    "ruff==0.15.20",
 ]
 
 [tool.uv]
