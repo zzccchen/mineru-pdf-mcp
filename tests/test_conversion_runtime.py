@@ -142,12 +142,16 @@ class StandardTests(unittest.TestCase):
             for path in (a, b):
                 path.parent.mkdir()
                 path.write_text(path.parent.name)
-            items = convert_pdf.convert_batch(
-                [a, root / "missing.pdf", b, a], root / "out"
+            inputs = [a, root / "missing.pdf", b, a]
+            items = convert_pdf.convert_batch(inputs, root / "out")
+            self.assertEqual(
+                [item["input_pdf"] for item in items], list(map(str, inputs))
             )
             self.assertEqual(
                 [x["status"] for x in items], ["ready", "failed", "ready", "ready"]
             )
             self.assertNotEqual(items[0]["markdown"], items[2]["markdown"])
             self.assertEqual(items[0]["markdown"], items[3]["markdown"])
-            self.assertCountEqual(seen, [a, b])
+            # Windows runners may give tempfile an 8.3 path. The worker sees
+            # resolved paths, while callers receive their original spellings.
+            self.assertCountEqual(seen, [a.resolve(), b.resolve()])
