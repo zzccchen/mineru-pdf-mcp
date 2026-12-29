@@ -1,19 +1,19 @@
-name: 功能建议 / Feature request
-description: 描述具体的 PDF 工作流和改进建议。Propose a change to a PDF workflow.
+name: Feature request / 功能建议
+description: Propose a change to a PDF workflow. 描述具体的 PDF 工作流和改进建议。
 title: "[Feature] "
 labels: [enhancement]
 body:
   - type: textarea
     id: need
     attributes:
-      label: 使用场景和问题 / Use case and problem
-      description: 请用不含个人信息的示例。Use a fictional example with no private information.
+      label: Use case and problem / 使用场景和问题
+      description: Use a fictional example with no private information. 请用不含个人信息的示例。
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: 希望得到的结果 / Desired outcome
-      description: 如果影响命令行或 MCP 接口，请给出调用示例。Include an example CLI or MCP call where relevant.
+      label: Desired outcome / 希望得到的结果
+      description: Include an example CLI or MCP call where relevant. 如果影响命令行或 MCP 接口，请给出调用示例。
     validations:
       required: true
