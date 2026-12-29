@@ -25,9 +25,21 @@ try {
 .\.venv-test\Scripts\python.exe scripts\smoke_pdf_mcp.py
 ```
 
-Tests cover configuration precedence, caching, scheduling, memory pressure, Windows named pipes and MCP schemas. Inference is stubbed. The last command checks both tools through an actual stdio connection. Windows CI also parses the PowerShell scripts.
+Tests cover configuration precedence, caching, scheduling, memory pressure, Windows named pipes and MCP schemas. Inference is stubbed. The last command checks both tools through an actual stdio connection.
 
-单元测试覆盖配置优先级、缓存、并发调度、显存不足重试、Windows 命名管道和 MCP 参数。模型调用由测试替身代替。最后一条命令通过真实 stdio 连接检查两个工具。Windows CI 还会解析所有 PowerShell 脚本。
+单元测试覆盖配置优先级、缓存、并发调度、显存不足重试、Windows 命名管道和 MCP 参数。模型调用由测试替身代替。最后一条命令通过真实 stdio 连接检查两个工具。
+
+Run the following local syntax check after editing PowerShell scripts. 修改 PowerShell 脚本后，可在本地运行以下语法检查。
+
+```powershell
+Get-ChildItem -LiteralPath scripts -Filter '*.ps1' | ForEach-Object {
+    $errors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile(
+        $_.FullName, [ref]$null, [ref]$errors
+    )
+    if ($errors) { throw ($errors -join [Environment]::NewLine) }
+}
+```
 
 ## Changes to inference / 推理改动
 
