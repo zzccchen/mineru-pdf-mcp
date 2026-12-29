@@ -15,8 +15,8 @@ import traceback
 
 from filelock import FileLock
 from mineru_backend import _mineru_environment, Scheduler, MAX_FILES
+from pdf_settings import ROOT, Settings, load_settings
 
-ROOT = Path(__file__).resolve().parents[1]
 PYTHON = ROOT / ".venv-standard/Scripts/python.exe"
 STATE = ROOT / "output/standard-worker.json"
 LOCK = ROOT / "output/standard.lock"
@@ -24,19 +24,36 @@ LOG = ROOT / "output/standard-worker.log"
 CALL_TIMEOUT = 86400
 
 
-def connect():
+def worker_profile(settings: Settings) -> dict:
+    """A CLI request and an MCP request may use different local overrides."""
+    return {
+        "model_dir": str(settings.model_dir),
+        "cold_gib": settings.cold_gib,
+        "warm_gib": settings.warm_gib,
+        "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+    }
+
+
+def connect(settings: Settings | None = None):
     data = json.loads(STATE.read_text("utf-8"))
-    return Client(data["pipe"], family="AF_PIPE", authkey=bytes.fromhex(data["key"]))
+    conn = Client(data["pipe"], family="AF_PIPE", authkey=bytes.fromhex(data["key"]))
+    if settings is not None and data.get("profile") != worker_profile(settings):
+        # The caller holds the shared lock, so the old worker is idle.
+        with conn:
+            conn.send_bytes(b"")
+            conn.recv_bytes()
+        return None
+    return conn
 
 
-def start():
+def start(settings: Settings):
     if not PYTHON.is_file():
         raise RuntimeError("MinerU Standard is missing. Run scripts/setup.ps1.")
     with LOG.open("wb") as stream:
         proc = subprocess.Popen(
             [str(PYTHON), str(Path(__file__).resolve())],
             cwd=ROOT,
-            env=_mineru_environment(),
+            env=_mineru_environment(settings),
             stdin=subprocess.DEVNULL,
             stdout=stream,
             stderr=subprocess.STDOUT,
@@ -49,7 +66,12 @@ def start():
                 proc.kill()
             raise RuntimeError(f"MinerU worker startup failed. See {LOG}")
         time.sleep(0.05)
-    return connect()
+    conn = connect(settings)
+    if conn is None:
+        raise RuntimeError(
+            "Worker configuration changed during startup. Retry the request."
+        )
+    return conn
 
 
 def run_worker(source: Path, stage: Path, asset_base: str, log: Path) -> None:
@@ -60,19 +82,21 @@ def run_worker(source: Path, stage: Path, asset_base: str, log: Path) -> None:
 
 
 def run_group(jobs):
-    idle = int(os.environ.get("PDF_MCP_IDLE_SECONDS", "300"))
-    if not 0 <= idle <= 86400:
-        raise ValueError("PDF_MCP_IDLE_SECONDS must be between 0 and 86400")
+    settings = load_settings()
     STATE.parent.mkdir(exist_ok=True)
     with FileLock(str(LOCK), timeout=CALL_TIMEOUT):
         try:
-            conn = connect()
+            conn = connect(settings)
         except (FileNotFoundError, ConnectionError):
             STATE.unlink(missing_ok=True)
-            conn = start()
+            conn = None
+        if conn is None:
+            conn = start(settings)
         try:
             with conn:
-                conn.send_bytes(json.dumps([jobs, idle], default=str).encode())
+                conn.send_bytes(
+                    json.dumps([jobs, settings.idle_seconds], default=str).encode()
+                )
                 if not conn.poll(CALL_TIMEOUT + 10):
                     raise TimeoutError(f"MinerU timed out. See {LOG}")
                 return json.loads(conn.recv_bytes())
@@ -100,7 +124,12 @@ def serve() -> None:
         asyncio.Runner() as runner,
         Listener(family="AF_PIPE", authkey=key) as listener,
     ):
-        info = dict(pipe=listener.address, key=key.hex(), pid=os.getpid())
+        info = dict(
+            pipe=listener.address,
+            key=key.hex(),
+            pid=os.getpid(),
+            profile=worker_profile(scheduler.settings),
+        )
         temp = STATE.with_suffix(".tmp")
         temp.write_text(json.dumps(info), "utf-8")
         temp.replace(STATE)

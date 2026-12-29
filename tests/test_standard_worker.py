@@ -1,6 +1,6 @@
 """Exercise the real Windows pipe with a stub parser and no CUDA allocation."""
 
-import os
+from dataclasses import replace
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import standard_worker as worker
+from pdf_settings import Settings
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows named pipe")
@@ -27,7 +28,20 @@ class WorkerTests(unittest.TestCase):
         self.extract = self.enterContext(
             patch.object(worker.Scheduler, "extract", return_value=[""])
         )
-        self.enterContext(patch.dict(os.environ, {"PDF_MCP_IDLE_SECONDS": "1"}))
+        self.settings = Settings(
+            self.root / "models", self.root / "output", idle_seconds=1
+        )
+        self.config = self.enterContext(
+            patch.object(worker, "load_settings", return_value=self.settings)
+        )
+        self.enterContext(
+            patch("mineru_backend.load_settings", return_value=self.settings)
+        )
+        self.start = self.enterContext(
+            patch.object(
+                worker, "start", side_effect=AssertionError("unexpected GPU startup")
+            )
+        )
         self.thread = Thread(target=worker.serve, daemon=True)
         self.thread.start()
         self.addCleanup(self.close)
@@ -60,6 +74,27 @@ class WorkerTests(unittest.TestCase):
         self.request()
         worker.stop_worker()
         self.assertFalse(worker.STATE.exists())
+
+    def test_new_output_and_idle_override_reuse_worker(self):
+        self.config.return_value = replace(
+            self.settings, output_dir=self.root / "different", idle_seconds=0
+        )
+        self.request()
+        self.thread.join(3)
+        self.assertFalse(worker.STATE.exists())
+        self.start.assert_not_called()
+        self.extract.assert_awaited_once()
+
+    def test_changed_model_directory_retires_idle_worker_before_start(self):
+        self.config.return_value = replace(
+            self.settings, model_dir=self.root / "different"
+        )
+        self.start.side_effect = RuntimeError("replacement requested")
+        with self.assertRaisesRegex(RuntimeError, "replacement requested"):
+            self.request()
+        self.start.assert_called_once_with(self.config.return_value)
+        self.assertFalse(worker.STATE.exists())
+        self.extract.assert_not_awaited()
 
     def test_no_idle_timeout_during_inference(self):
         self.request()

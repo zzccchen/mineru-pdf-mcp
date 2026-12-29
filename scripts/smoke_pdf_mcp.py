@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import timedelta
+import os
 from pathlib import Path
+import sys
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -21,11 +23,15 @@ def parse_args() -> argparse.Namespace:
 
 async def main(input_pdf: Path | None) -> None:
     project_root = Path(__file__).resolve().parents[1]
-    python_exe = project_root / ".venv-standard" / "Scripts" / "python.exe"
     launcher = project_root / "scripts" / "pdf_mcp_server.py"
     server = StdioServerParameters(
-        command=str(python_exe),
-        args=[str(launcher)],
+        command=sys.executable,
+        args=["-X", "utf8", str(launcher)],
+        env={
+            k: v
+            for k, v in os.environ.items()
+            if k.startswith("PDF_MCP_") or k in ("CUDA_PATH", "CUDA_VISIBLE_DEVICES")
+        },
         cwd=project_root,
     )
 
@@ -46,17 +52,12 @@ async def main(input_pdf: Path | None) -> None:
             print(f"MinerU PDF MCP initialized successfully. Tools: {', '.join(names)}")
             if sorted(names) != ["pdf_batch_to_markdown", "pdf_to_markdown"]:
                 raise RuntimeError(f"Unexpected MinerU PDF MCP tools: {names}")
-            schema_properties = set(
-                next(t for t in tools.tools if t.name == "pdf_to_markdown").inputSchema[
-                    "properties"
-                ]
-            )
-            expected_properties = {"input_pdf", "output_directory"}
-            if schema_properties != expected_properties:
-                raise RuntimeError(
-                    "The fixed workflow exposed unexpected parameters: "
-                    f"{sorted(schema_properties)}"
-                )
+            for tool in tools.tools:
+                source = "input_pdf" if tool.name == "pdf_to_markdown" else "input_pdfs"
+                if set(tool.inputSchema["properties"]) != {source, "output_directory"}:
+                    raise RuntimeError(f"Unexpected parameters for {tool.name}")
+                if tool.inputSchema.get("required") != [source]:
+                    raise RuntimeError(f"Unexpected required arguments for {tool.name}")
 
             if input_pdf is not None:
                 result = await session.call_tool(

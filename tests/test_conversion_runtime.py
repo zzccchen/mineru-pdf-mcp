@@ -10,9 +10,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import convert_pdf
 from mineru_backend import _mineru_environment, annotated_markdown
 from page_mapping import page_marker
+from pdf_settings import Settings
 
 
 class StandardTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.settings = Settings(self.root / "models", self.root / "default")
+        self.enterContext(
+            patch.object(convert_pdf, "load_settings", return_value=self.settings)
+        )
+
     @patch.dict(
         os.environ,
         {
@@ -22,7 +32,7 @@ class StandardTests(unittest.TestCase):
         },
     )
     def test_gpu_environment_uses_pytorch_cuda_device_name(self):
-        env = _mineru_environment()
+        env = _mineru_environment(self.settings)
         self.assertEqual(env["MINERU_DEVICE_MODE"], "cuda")
         self.assertEqual(env["CUDA_PATH"], "C:/CUDA")
         self.assertEqual(env["MINERU_MODEL_VLM_SERVER_URL"], "")
@@ -78,6 +88,36 @@ class StandardTests(unittest.TestCase):
     def test_reject_non_pdf(self):
         with self.assertRaises(ValueError):
             convert_pdf.convert(Path(__file__))
+
+    def test_default_root_cache_and_explicit_override(self):
+        def fake(source, stage, asset_base, log):
+            (stage / "result.md").write_text(page_marker(1, "1") + "\nText\n", "utf-8")
+
+        source = self.root / "sample.pdf"
+        source.write_bytes(b"example")
+        folder = f"sample-{convert_pdf.digest(source)[:12]}"
+        with patch.object(convert_pdf, "run_worker", side_effect=fake) as worker:
+            result = convert_pdf.convert(source)
+            self.assertEqual(
+                Path(result["markdown"]),
+                self.settings.output_dir / folder / "sample.md",
+            )
+            self.assertEqual(convert_pdf.convert(source), result)
+            self.assertEqual(worker.call_count, 1)
+            marker = self.settings.model_dir / "MinerU-small" / ".mineru_complete"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("new weights", "utf8")
+            convert_pdf.convert(source)
+            self.assertEqual(worker.call_count, 2)
+            explicit = self.root / "explicit"
+            self.assertEqual(
+                Path(convert_pdf.convert(source, explicit)["markdown"]),
+                explicit / "sample.md",
+            )
+            self.assertEqual(
+                Path(convert_pdf.convert(source, batch_root=explicit)["markdown"]),
+                explicit / folder / "sample.md",
+            )
 
     def test_batch_continues_and_separates_identical_names(self):
         def fake(source, stage, asset_base, log):

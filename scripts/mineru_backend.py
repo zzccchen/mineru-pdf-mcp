@@ -9,20 +9,21 @@ import traceback
 from pathlib import Path
 
 from page_mapping import page_marker
+from pdf_settings import Settings, load_settings
 
 MAX_FILES = 4
 SHORT_GROUP_PAGES = 16
 WINDOW_ENV = "MINERU_PROCESSING_WINDOW_SIZE"
-MODEL_DIR = Path("E:/PDFData/models/mineru-4.3")
 
 
-def _mineru_environment() -> dict[str, str]:
+def _mineru_environment(settings: Settings | None = None) -> dict[str, str]:
+    settings = settings or load_settings()
     env = os.environ.copy()
     # Use MinerU 4.3's native 64-page window for ordinary calls.
     env.pop(WINDOW_ENV, None)
     env.update(
         MINERU_DEVICE_MODE="cuda",
-        MINERU_MODEL_BASE_DIR=str(MODEL_DIR),
+        MINERU_MODEL_BASE_DIR=str(settings.model_dir),
         MINERU_MODEL_SOURCE="local",
         MINERU_MODEL_SMALL_BACKEND="torch",
         MINERU_MODEL_VLM_ENGINE="lmdeploy",
@@ -39,7 +40,7 @@ def _mineru_environment() -> dict[str, str]:
 
 
 def annotated_markdown(result, labels: list[str], asset_base: str = "") -> str:
-    """Keep MinerU's full paginated view and source page markers."""
+    """Keep MinerU's full paginated view with source page markers."""
     if [page.page_idx for page in result.pages] != list(
         range(len(labels))
     ) or not labels:
@@ -80,9 +81,12 @@ async def parse_document(
     middle, assets = materialize_middle(result.middle_json)
     validate_materialized_assets(middle, assets)
     markdown = annotated_markdown(ParseResult(middle_json=middle), labels, asset_base)
+    asset_root = (directory / asset_base).resolve()
+    if not asset_root.is_relative_to(directory.resolve()):
+        raise ValueError("Invalid asset directory")
     for name, data in assets.items():
-        target = (directory / asset_base / name).resolve()
-        if not target.is_relative_to(directory):
+        target = (asset_root / name).resolve()
+        if not target.is_relative_to(asset_root):
             raise ValueError(f"Invalid asset path: {name}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
@@ -92,6 +96,8 @@ async def parse_document(
 def free_memory():
     import torch
 
+    if not torch.cuda.is_available():
+        raise RuntimeError("CUDA is unavailable. Run scripts/doctor.ps1.")
     return torch.cuda.mem_get_info()[0] / 2**30
 
 
@@ -105,7 +111,8 @@ def release_cache():
 class Scheduler:
     """Share the GPU across short files. MinerU owns all page windowing."""
 
-    def __init__(self):
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings or load_settings()
         self.loaded = False
 
     async def parse(self, job):
@@ -142,10 +149,13 @@ class Scheduler:
             ):
                 pages += len(pending[0][-1])
                 group.append(pending.pop(0))
-            if free_memory() < (3 if self.loaded else 13):
+            required = self.settings.warm_gib if self.loaded else self.settings.cold_gib
+            available = free_memory()
+            if available < required:
                 for job in group:
                     errors[job[0]] = (
-                        "Insufficient free GPU memory for MinerU. Release other GPU workloads."
+                        f"Insufficient free GPU memory for MinerU: {available:.2f} GiB "
+                        f"free, {required:g} GiB required. Release other GPU workloads."
                     )
                 continue
             print(f"MinerU documents={len(group)} pages={pages}", flush=True)
@@ -154,7 +164,7 @@ class Scheduler:
                 # No other parse is active while changing the process-wide setting.
                 if "out of memory" in error.lower() and "cuda" in error.lower():
                     release_cache()
-                    if free_memory() >= 3:
+                    if free_memory() >= self.settings.warm_gib:
                         print(
                             "CUDA OOM: retrying one PDF alone with an 8-page window",
                             flush=True,

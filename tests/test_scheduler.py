@@ -12,6 +12,7 @@ from pypdf import PdfWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import mineru_backend as backend
+from pdf_settings import Settings
 
 
 class ScheduleTests(unittest.IsolatedAsyncioTestCase):
@@ -24,7 +25,8 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
             patch.object(backend, "free_memory", return_value=31)
         )
         self.parse = self.enterContext(patch.object(backend, "parse_document"))
-        self.scheduler = backend.Scheduler()
+        self.settings = Settings(self.root / "models", self.root / "output")
+        self.scheduler = backend.Scheduler(self.settings)
         os.environ.pop(backend.WINDOW_ENV, None)
 
     def job(self, name, pages):
@@ -65,7 +67,27 @@ class ScheduleTests(unittest.IsolatedAsyncioTestCase):
 
     def test_normal_worker_uses_native_window(self):
         os.environ[backend.WINDOW_ENV] = "16"
-        self.assertNotIn(backend.WINDOW_ENV, backend._mineru_environment())
+        self.assertNotIn(backend.WINDOW_ENV, backend._mineru_environment(self.settings))
+
+    async def test_custom_memory_thresholds_apply_to_each_group(self):
+        scheduler = backend.Scheduler(
+            Settings(self.root, self.root, cold_gib=7.5, warm_gib=2)
+        )
+        self.free.side_effect = [7.5, 2, 1.9]
+        errors = await scheduler.extract([self.job(str(i), 18) for i in range(3)])
+        self.assertEqual(errors[:2], ["", ""])
+        self.assertIn("2 GiB required", errors[2])
+        self.assertEqual(self.parse.await_count, 2)
+
+    @patch.object(backend, "release_cache")
+    async def test_retry_uses_custom_warm_limit(self, release):
+        scheduler = backend.Scheduler(Settings(self.root, self.root, warm_gib=5))
+        self.free.side_effect = [31, 4]
+        self.parse.side_effect = RuntimeError("CUDA out of memory")
+        errors = await scheduler.extract([self.job("large", 20)])
+        self.assertIn("CUDA out of memory", errors[0])
+        self.parse.assert_awaited_once()
+        release.assert_called_once()
 
     @patch.object(backend, "release_cache")
     async def test_oom_retries_whole_book_once_then_restores_default(self, release):

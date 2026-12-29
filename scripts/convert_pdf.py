@@ -14,11 +14,13 @@ import time
 import tempfile
 
 from filelock import FileLock
-from mineru_backend import MODEL_DIR, MAX_FILES
+from mineru_backend import MAX_FILES
+from pdf_settings import load_settings
 from standard_worker import run_worker, stop_worker, run_group, CALL_TIMEOUT
 from page_mapping import markdown_has_page_markers, PAGE_MARKER_PATTERN
 
 PROFILE = "mineru-4.3.0-standard-auto-lmdeploy-0.18.0-native-v3"
+_directory_lock = Lock()
 
 
 def digest(path: Path) -> str:
@@ -36,23 +38,22 @@ def convert(
     source = source.expanduser().resolve()
     if source.suffix.lower() != ".pdf" or not source.is_file():
         raise ValueError(f"Expected an existing local PDF: {source}")
+    settings = load_settings()
     key = digest(source)
     weights = {
-        str(p.relative_to(MODEL_DIR)): digest(p)
-        for p in MODEL_DIR.glob("MinerU*/.mineru*")
+        str(p.relative_to(settings.model_dir)): digest(p)
+        for p in settings.model_dir.glob("MinerU*/.mineru*")
         if p.is_file()
     }
+    root = batch_root or settings.output_dir
     dest = Path(
-        os.path.abspath(
-            (
-                output
-                or (batch_root or Path("E:/PDFData/ocr/mineru-4.3"))
-                / f"{source.stem}-{key[:12]}"
-            ).expanduser()
-        )
+        os.path.abspath((output or root / f"{source.stem}-{key[:12]}").expanduser())
     )
     meta = dest / ".pdf_mcp"
-    meta.mkdir(parents=True, exist_ok=True)
+    # Concurrent recursive mkdir calls on a new Windows output root can fail
+    # with access denied even with exist_ok=True. Keep hashing and parsing parallel.
+    with _directory_lock:
+        meta.mkdir(parents=True, exist_ok=True)
     md = dest / (source.stem + ".md")
     manifest = meta / (source.stem + ".json")
     response = {"markdown": str(md), "status": "ready"}

@@ -1,0 +1,14 @@
+# Copy to config.local.toml to override the defaults for this checkout.
+# Relative paths start at the repository root. Use single quotes for Windows paths.
+model_dir = 'models/mineru-4.3'
+output_dir = 'output/markdown'
+
+# Only setup.ps1 downloads models. Choose huggingface, modelscope or auto.
+model_source = 'huggingface'
+
+# Free VRAM thresholds in GiB, measured before scheduling a group of PDFs.
+cold_gib = 13
+warm_gib = 3
+
+# 0 releases the worker after each request. The maximum is 86400.
+idle_seconds = 300

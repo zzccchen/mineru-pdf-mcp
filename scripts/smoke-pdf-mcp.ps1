@@ -15,7 +15,7 @@ $arguments = @((Join-Path $PSScriptRoot "smoke_pdf_mcp.py"))
 if ($InputPdf) {
     $arguments += @("--input", $InputPdf)
 }
-& $pythonExe @arguments
+& $pythonExe -X utf8 @arguments
 if ($LASTEXITCODE -ne 0) {
     throw "MinerU PDF MCP smoke test failed."
 }
