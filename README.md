@@ -1,92 +1,109 @@
-# mineru-pdf-mcp · 本地 PDF 转 Markdown
+# mineru-pdf-mcp
 
-在 Windows x64 上使用 MinerU 4.3.0 Standard。小模型使用 Torch，视觉模型为 MinerU2.5-Pro-2605-1.2B，推理引擎为 LMDeploy 0.18.0。程序直接调用官方 `parse_async(tier="standard", ocr_mode="auto")`，由 MinerU 判断如何使用 PDF 文字层和 OCR。
+简体中文 · [English](README.en.md) · [配置示例](config.example.toml) · [参与贡献](CONTRIBUTING.md)
 
-## 安装和检查
+在 Windows 上把本地 PDF 转成 Markdown。可以直接运行 PowerShell 命令，也可以让 Codex 或其他支持 stdio 的 MCP 客户端调用。解析使用 **MinerU 4.3.0 Standard**，自动处理电子版、扫描版和混合 PDF，保留表格、公式、相对图片链接和原始页码。
 
-本机目标环境为 RTX 5090、CUDA Toolkit、Python 3.12 和 uv。已有仓库请在 `mineru-pdf-mcp` 目录运行以下 PowerShell 命令。首次安装可先用 `git clone https://github.com/zzccchen/mineru-pdf-mcp.git` 获取代码。
+安装时需要获取依赖和模型。转换时使用本地模型，无需 API 密钥。MCP 工具返回文件路径，客户端可以按需读取内容。请仅向可信客户端开放本地文件访问权限。
+
+## 运行条件
+
+- Windows x64、64 位 PowerShell、Git 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。安装脚本使用 Python 3.12 和独立环境 `.venv-standard`。
+- NVIDIA GPU、兼容 CUDA 12.8 的驱动和 CUDA Toolkit。运行栈固定为 PyTorch 2.10.0+cu128、TorchVision 0.25.0+cu128、LMDeploy 0.18.0。当前版本仅支持 CUDA 推理。
+- 默认冷启动前需要 **13 GiB 可用显存**，复用模型需要 3 GiB。阈值可调整。实测环境为 RTX 5090，显存需求还取决于文档内容和其他 GPU 负载。
+
+## 快速开始
+
+在可写的本地目录打开 PowerShell。先克隆仓库，若要指定模型存放位置，请在运行安装脚本前完成[本地配置](#本地配置)。
 
 ```powershell
+git clone https://github.com/zzccchen/mineru-pdf-mcp.git
+Set-Location mineru-pdf-mcp
 .\scripts\setup.ps1
 .\scripts\doctor.ps1
 .\scripts\smoke-pdf-mcp.ps1
-.\.venv-standard\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-安装脚本按 `uv.lock` 同步独立的 `.venv-standard`，然后使用官方 `mineru-kit models download` 直接下载并核验模型。模型目录为 `E:\PDFData\models\mineru-4.3`，定义见 [mineru_backend.py](scripts/mineru_backend.py)。下载阶段需要联网。转换时固定使用本地模型，缺失时运行安装脚本修复。诊断检查软件、显卡和模型清单，实际推理需另用测试 PDF。
-
-本机核验的模型快照如下。安装脚本按官方仓库当前版本下载，后续更新需重新检查。
-
-| 模型仓库 | Hugging Face 修订号 |
-| --- | --- |
-| MinerU-4_models_torch | `5b0dc6a7012ecc77ab8db30fe9b899d61fbdc86e` |
-| MinerU2.5-Pro-2605-1.2B | `08aaea840498d49ce16247b6263196cf02814885` |
-
-## 本机目录管理
-
-在 C 盘仓库中仅保留一套 Python 环境。安装和更新请使用 `scripts/setup.ps1`，直接调用 `uv sync` 可能额外创建默认的 `.venv`。已有模型和语料位置保持不变。
-
-| 目录 | 用途与清理范围 |
-| --- | --- |
-| `.venv-standard/` | 当前 MCP 和 GPU 推理共用的环境，保留 |
-| `scripts/`、`tests/` | 代码与测试，保留 |
-| `output/pdf/`、`output/translation/` | 历史转换和翻译结果，保留 |
-| `output/archive/pre-standard/` | 升级前补丁、去重后的历史测试输入和验证记录，保留 |
-| `output/standard-worker.*`、`output/standard.lock` | 模型进程状态、日志和锁，运行期间不要移动 |
-| `tmp/` | 仅用于可重建的临时文件和冒烟测试，禁止存放唯一原件 |
-| `.ruff_cache/`、`__pycache__/` | 可重新生成的工具缓存 |
-
-清理前用 `.\scripts\convert-pdf.ps1 -Release` 等待推理结束，确认没有正在执行的转换。清理后用 `.\scripts\doctor.ps1` 和 `.\scripts\smoke-pdf-mcp.ps1` 检查当前环境及两个工具入口。共享 uv 缓存可能被其他项目引用，独立管理。
-
-## 使用
+安装脚本按 [uv.lock](uv.lock) 同步依赖，调用官方 `mineru-kit` 下载并核验两组模型。`doctor.ps1` 检查配置、GPU 和模型清单。默认冒烟测试只检查 MCP 启动和工具参数，不加载模型。将下面的文件名替换成已有 PDF 即可开始转换。
 
 ```powershell
-.\scripts\convert-pdf.ps1 -InputPdf "E:\资料\示例.pdf" -OutputDirectory "E:\PDFData\ocr\示例"
-.\scripts\smoke-pdf-mcp.ps1 -InputPdf "E:\资料\示例.pdf"
+.\scripts\convert-pdf.ps1 -InputPdf '.\sample.pdf'
 ```
 
-首次接入 Codex 时运行 `.\scripts\register-codex.ps1`，已有注册需更新时加 `-Force` 并重启客户端。服务名为 `mineru-pdf-mcp`，在本机离线解析电子版、扫描版和混合 PDF，保留页码和图片。原有 `pdf_to_markdown(input_pdf, output_directory=None)` 单文件调用保持不变。新工具 `pdf_batch_to_markdown(input_pdfs, output_directory=None)` 接受本地路径列表，按输入顺序返回各文件的状态、耗时和 Markdown 路径或错误。一个文件失败会继续处理后续文件。
+成功后，输出 JSON 中的 `markdown` 是 Markdown 的绝对路径。默认结果写到 `output/markdown/<文件名>-<内容散列前12位>/`。例如，原 PDF 第 2 个物理页的页签为 `iv` 时，正文中会出现以下标记。
 
-## 批量转换和显存释放
+```html
+<!-- pdf-page: 2; page-label: iv -->
+```
+
+`ready` 表示导出及页码校验通过。重要数值、单位、表头、公式仍需与原页核对。跨页表格可能分开呈现，截取的 PDF 从第 1 页重新编号。
+
+## 批量转换
 
 ```powershell
-$files = (Get-ChildItem 'E:\资料' -File -Filter '*.pdf').FullName
-.\scripts\convert-pdf.ps1 -InputPdf $files -OutputDirectory 'E:\PDFData\ocr\教材'
+$files = @(Get-ChildItem -LiteralPath '.\papers' -File -Filter '*.pdf' |
+    Select-Object -ExpandProperty FullName)
+.\scripts\convert-pdf.ps1 -InputPdf $files -OutputDirectory '.\output\papers'
 .\scripts\convert-pdf.ps1 -Release
 ```
 
-- 批量工具在一个 GPU 进程中共享模型，按输入顺序返回结果。每个文件单独缓存，输出根目录下按文件名和内容散列分目录，允许不同目录的同名 PDF。PowerShell 只传一个路径时保留原单文件输出规则。批次有失败时命令行返回非零退出码。MCP 单次调用超时为 24 小时，更长的批次建议用 PowerShell。
-- 命令行与 MCP 通过 Windows 本机命名管道共用模型。首次未命中缓存时启动，最后一次推理结束后默认空闲 **300 秒**退出。读取缓存不会启动进程或延长保留时间。关闭宿主后进程也可能提前退出，下次按需启动。运行时状态和诊断日志保存在已忽略的 `output` 目录。
-- 训练前运行上面的 `-Release`，等待当前推理完成后请求释放。可用 `nvidia-smi` 确认显存已归还。命令行可在转换前设置 `$env:PDF_MCP_IDLE_SECONDS = "120"`。MCP 需在启动环境中设置。范围为 0 到 86400 秒，0 表示每次后台请求处理完毕后立即退出。
-- 本机验证使用 RTX 5090 和四份不同的两页教材片段。两次冷启动分别耗时 12.391 和 12.453 秒，同一进程处理下一份分别为 1.906 和 1.813 秒，其中一次由 MCP 切换到命令行。临时设置空闲 12 秒，退出后可用显存由 22502 MiB 恢复到 32187 MiB。样本内容不同，耗时仅供估算短文档的启动开销。
+- 单文件指定 `-OutputDirectory` 时，Markdown 直接写入该目录。同名文件的不同版本请分开存放，避免覆盖。PowerShell 数组只有一条路径时也按单文件处理。
+- 多文件指定输出根目录后，每份 PDF 进入独立的文件名与散列子目录。结果按输入顺序返回，某个文件失败后其余文件继续，部分失败时命令行退出码非零。
+- CLI 与 MCP 通过 Windows 命名管道复用本地进程。同一批请求最多同时处理 4 份短文档，合计不超过 16 页。长文档独占进程，MinerU 按默认 64 页窗口解析。若发生 CUDA 显存不足且清理后达到热启动阈值，只有失败文件会以 8 页窗口从头重试一次。
+- 最后一次推理结束后默认空闲 300 秒退出。`-Release` 等待当前推理完成后释放进程。读取缓存不会启动或续期进程。模型推理请求和 Codex 工具调用的超时均为 24 小时，超长批次请拆分。
 
-### 并发和长文档
+## 接入 MCP
 
-- 同一批次最多并发 4 份短 PDF，合计不超过 16 页。超过 16 页的文件独占推理进程。该上限只控制文件调度，批量处理优先用 `pdf_batch_to_markdown`。不同命令行和 MCP 请求之间仍共用一把锁。
-- 每份 PDF 整本调用一次官方 `parse_async`，由 MinerU 4.3.0 按默认 64 页窗口处理，最后统一导出。后台启动时会清除继承的 `MINERU_PROCESSING_WINDOW_SIZE`。整本解析的系统内存占用受源文件大小、页数和图片数量影响。
-- 在本机 RTX 5090 上，冷启动前要求至少有 13 GiB 可用显存，复用模型时要求至少 3 GiB。这是 MCP 的经验阈值。捕获 CUDA 显存不足后，等待同组任务完成，清理缓存。若仍有至少 3 GiB 可用，则仅对失败的文件单独以 8 页窗口从头重试一次，随后恢复官方默认值。大图、其他 GPU 负载或驱动异常仍可能导致失败。
-- 后台每次请求的超时为 24 小时，Codex 单次工具调用也有 24 小时总时限。失败时不发布部分 Markdown。整本模式使用新版缓存标识，首次处理会重新解析旧缓存对应的 PDF。如需保留旧结果，请指定不同输出目录。
+已安装 Codex CLI 的用户可运行 `.\scripts\register-codex.ps1`，随后重启客户端。更新已有注册时使用 `-Force`，它会替换同名服务的配置。注册脚本遵循 `CODEX_HOME`，默认启动超时为 30 秒，工具超时为 86,400 秒。
 
-### 本机吞吐与显存抽测
+其他 stdio 客户端可使用下方示例，把两个路径都改为本机绝对路径。也可以用 `.\scripts\run-mcp.ps1` 启动 stdio 服务。
 
-RTX 5090 32 GB，MinerU 4.3.0 Standard，使用本地 MCP，绕过结果缓存。显存用 `nvidia-smi` 约每 0.65 秒采样一次，峰值可能遗漏瞬时尖峰。
+```json
+{
+  "mcpServers": {
+    "mineru-pdf-mcp": {
+      "command": "C:/tools/mineru-pdf-mcp/.venv-standard/Scripts/python.exe",
+      "args": ["C:/tools/mineru-pdf-mcp/scripts/pdf_mcp_server.py"]
+    }
+  }
+}
+```
 
-| 输入 | 运行条件 | 原生 64 页窗口耗时 | 显存峰值 | 后台进程工作集峰值 | 旧方案耗时 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 4 份两页教材片段 | 热启动，四份并发 | 3.98 秒 | 10,694 MiB | 5,816 MiB | 4.45 秒 |
-| 68 页教材片段拼接样本 | 热启动 | 24.39 秒 | 11,108 MiB | 8,756 MiB | 27.83 秒 |
-| 2,049 页合成 PDF | 冷启动 | 304.53 秒 | 10,756 MiB | 6,631 MiB | 315.66 秒 |
+| 工具 | 参数 | 成功或失败时的返回值 |
+| --- | --- | --- |
+| `pdf_to_markdown` | `input_pdf` 为本地 PDF 路径，`output_directory` 可选 | 成功返回 `markdown`、`status`。失败时工具报错 |
+| `pdf_batch_to_markdown` | `input_pdfs` 为非空路径列表，`output_directory` 可选 | `results` 中每项含 `input_pdf`、`status`、`seconds`，以及 `markdown` 或 `error` |
 
-旧方案由 MCP 每 64 页分段，内部使用 16 页窗口。两次测试各跑一次，热启动前的任务不同，耗时仅供参考。整本模式在 68 页样本中使用更多系统内存，旧方案的后台进程工作集峰值为 4,896 MiB。
+建议给 MCP 传绝对路径。批量工具即使只收到一份 PDF，也使用批量子目录规则。用 `.\scripts\smoke-pdf-mcp.ps1 -InputPdf '.\sample.pdf'` 可通过真实 MCP 会话测试转换，结果位于 `tmp/pdfs/mcp-smoke-output/`。
 
-合成 PDF 从第 1 页起每隔 64 页放置一页教材，其余留白。原生模式共 33 个窗口，按时间四等分的显存峰值均为 10,756 MiB。已核对 2,049 个页码和 33 个图片链接。该样本用于检验长时间窗口轮换，无法据此推算密集扫描教材的耗时或显存上界。LMDeploy 启动日志记录了 8,320 token 预热失败，实际解析与导出均完成。
+## 本地配置
 
-## 输出与追溯
+无需配置即可使用默认值。如需更改，将 [config.example.toml](config.example.toml) 复制为根目录的 `config.local.toml`，只保留要覆盖的项。该文件由 Git 忽略。相对配置路径以仓库根目录为准，Windows 路径建议使用 TOML 单引号。参数优先于环境变量，环境变量优先于本地配置。
 
-- 默认写入 `E:\PDFData\ocr\mineru-4.3\文件名-散列前缀\`。显式指定同一目录时，同名文件共用输出路径。为不同版本分配独立目录。
-- MCP 返回 Markdown 绝对路径和 `ready`。这表示导出与页码检查通过，工艺参数、单位和表头对应关系仍需对照原页核实。
-- 采用官方完整分页视图，保留图片资源，每页添加用于来源追溯的 `<!-- pdf-page: 1; page-label: 1 -->`。页码对应输入 PDF 的物理顺序。截取的 PDF 仍需记录原书起始页。分页视图保留各页内容，跨页表格可能分开呈现。
-- `.pdf_mcp` 存放来源 SHA-256、解析配置、页数、图片清单和 Markdown 散列。命中缓存前检查输入、配置、页码、正文散列和图片存在性。失败时查看该目录中的日志。旧版缓存不参与命中。
-- 本地代码不更改识别文字、公式、表格或识别结果的排序，也不自动重跑其他模型。历史样本应保留原 OCR 文件，避免新版输出覆盖。
+| TOML 项 | 环境变量 | 默认值 | 用途 |
+| --- | --- | --- | --- |
+| `model_dir` | `PDF_MCP_MODEL_DIR` | `models/mineru-4.3` | 两个模型仓库的共同父目录 |
+| `output_dir` | `PDF_MCP_OUTPUT_DIR` | `output/markdown` | 未传输出路径时使用的根目录 |
+| `model_source` | `PDF_MCP_MODEL_SOURCE` | `huggingface` | 仅安装时使用，可选 `modelscope`、`auto` |
+| `cold_gib` | `PDF_MCP_COLD_GIB` | `13` | 首次推理前的可用显存阈值 |
+| `warm_gib` | `PDF_MCP_WARM_GIB` | `3` | 复用和显存不足重试阈值，范围为 0 到 `cold_gib` |
+| `idle_seconds` | `PDF_MCP_IDLE_SECONDS` | `300` | 0 到 86,400 秒，0 表示每次请求结束即退出 |
 
-[官方解析档位](https://opendatalab.github.io/MinerU/usage/tiers/) · [MinerU 4.3.0](https://pypi.org/project/mineru/4.3.0/)
+已有模型的用户请将 `model_dir` 指向包含 `MinerU-4_models_torch` 和 `MinerU2.5-Pro-2605-1.2B` 的目录，再运行 `.\scripts\setup.ps1 -SkipModelDownload`。它仍会同步 Python 依赖。模型下载默认沿用代理，只有显式使用 `-DirectDownload` 才会对模型下载子进程取消代理。
+
+模型源更新独立于 Python 锁文件。见[测试快照和上游许可](THIRD_PARTY_NOTICES.md)。修改环境变量后，请让 MCP 宿主加载新环境并重启服务。
+
+## 缓存和排障
+
+结果目录中的 `.pdf_mcp/` 保存输入散列、配置标识、模型清单摘要、页数、正文校验值、图片列表和失败日志。再次转换会检查它们及图片是否存在。复制导出结果时，请一并复制 `assets-*/` 目录。运行日志在 `output/standard-worker.log`，不要分享含管道密钥的 `output/standard-worker.json`。
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 安装时模型下载失败 | 检查代理、磁盘空间和 `model_source`，重跑安装脚本 |
+| 诊断提示模型缺失 | 核对 `doctor.ps1` 打印的模型目录与模型清单，确认安装和 MCP 使用相同配置 |
+| 可用显存不足 | 用 `nvidia-smi` 查看占用，释放其他负载，必要时减小批次。降低阈值不会增加实际可用显存 |
+| LMDeploy 提示 `Warm-up for 8320 tokens failed` | 在测试机上该日志之后仍能完成解析。请检查实际工具结果、页码和失败日志，见[实测记录](docs/benchmarks.md) |
+
+[贡献与测试](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [变更记录](CHANGELOG.md)
+
+项目代码采用 [Apache-2.0](LICENSE)。MinerU 4.3.0 有额外商业许可门槛和在线服务标识条款，详见[第三方说明](THIRD_PARTY_NOTICES.md)。

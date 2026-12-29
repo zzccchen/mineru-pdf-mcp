@@ -1,0 +1,36 @@
+name: 故障报告 / Bug report
+description: 安装、转换、缓存或 MCP 调用异常。Report a reproducible problem.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先删掉本地路径、密钥和文档内容。不要上传原始 PDF 或进程状态文件。
+        Remove private paths, credentials and document text. Do not upload original PDFs or worker state.
+        For sensitive reports, see [SECURITY.md](https://github.com/zzccchen/mineru-pdf-mcp/blob/main/SECURITY.md).
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 预期和实际结果 / Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      description: 请提供脱敏后的命令或调用参数，以及文件类型和页数。Include a redacted command, PDF type and page count.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境 / Environment
+      description: Commit or version, Windows, GPU, free VRAM, driver, Python, uv and MCP client.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的错误摘要 / Redacted error excerpt
+      render: text
