@@ -10,21 +10,14 @@ Convert PDFs to Markdown on your Windows PC with an AI agent or PowerShell. **Mi
 
 ### 1. Ask your AI agent to install it
 
-Paste this into a trusted AI agent that can run PowerShell on your PC. The agent can download the project for you. If you use a different MCP client, replace `Codex` with its name.
+Send this to a trusted agent that can run PowerShell on your PC. Replace `Codex` with your client's name if needed.
 
 ```text
-Install the latest stable release of this project on my Windows PC
-and connect it to Codex.
+Follow the README to install this MCP server and test it in Codex.
 https://github.com/zzccchen/mineru-pdf-mcp
-
-Follow the README. Check my GPU, free VRAM, CUDA and uv first.
-If my PC meets the requirements, reuse existing models or download them.
-Keep my other MCP settings. Ask before replacing an existing entry.
-Run the project's doctor.ps1 and smoke-pdf-mcp.ps1 checks.
-Tell me the install location, which tools you found and what to restart.
 ```
 
-Look for two `ready` lines and both tools, `pdf_to_markdown` and `pdf_batch_to_markdown`. These checks verify the local server. If your agent can't run commands on your PC, follow the [manual setup](#manual-setup).
+If your agent can't run local commands, follow the [manual setup](#manual-setup).
 
 ### 2. Convert your first PDF
 
@@ -55,6 +48,10 @@ uv --version
 
 ## Manual setup
 
+### Notes for AI agents
+
+Check the [requirements](#requirements) before downloading models. Use the [latest stable release](https://github.com/zzccchen/mineru-pdf-mcp/releases/latest) and reuse [existing models](#local-settings) when available. Keep other MCP settings intact and ask before replacing an entry. After setup and [client registration](#mcp-clients), report the install folder, check results and any required restart.
+
 ### 1. Get the project
 
 Download the [v1.0.0 Windows x64 ZIP](https://github.com/zzccchen/mineru-pdf-mcp/releases/download/v1.0.0/mineru-pdf-mcp-1.0.0-windows-x64.zip), extract it to a writable folder and open PowerShell in `mineru-pdf-mcp-1.0.0`. Keep the folder in its permanent location because MCP clients use absolute paths.
@@ -78,7 +75,7 @@ Run these commands from the folder containing `scripts` and `uv.lock`. Setup nee
 
 - `setup.ps1` installs the versions in [uv.lock](uv.lock) and uses the official `mineru-kit` downloader for the models.
 - `doctor.ps1` checks GPU access, configuration and both model manifests. Look for two `ready` lines.
-- `smoke-pdf-mcp.ps1` starts the MCP server and checks both tools without loading the models.
+- `smoke-pdf-mcp.ps1` checks that the server lists `pdf_to_markdown` and `pdf_batch_to_markdown` without loading the models.
 
 Next, [connect your MCP client](#mcp-clients) or [convert directly in PowerShell](#convert-in-powershell).
 

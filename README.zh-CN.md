@@ -10,19 +10,14 @@
 
 ### 1. 让 AI 助手帮你安装
 
-选择你信任的 AI 助手（AI Agent），确认它能在本机运行 PowerShell。直接把下面这段话发给它，无需提前下载项目。使用其他 MCP 客户端时，把 `Codex` 换成客户端名称即可。
+把下面这句话发给你信任且能在本机运行 PowerShell 的 AI 助手。用其他客户端时，把 `Codex` 换成它的名字即可。
 
 ```text
-请帮我在这台 Windows 电脑上安装这个项目的最新稳定版，并接入 Codex。
+请按 README 帮我安装这个 MCP 服务，接入 Codex 并验证可用。
 https://github.com/zzccchen/mineru-pdf-mcp
-
-按 README 先检查显卡、可用显存、CUDA 和 uv，满足条件后再下载模型。
-已有模型请复用。保留其他 MCP 配置，替换同名服务前先问我。
-装好后运行项目里的 doctor.ps1 和 smoke-pdf-mcp.ps1。
-请告诉我装在哪里、检测到了哪些工具，以及要重启哪个客户端。
 ```
 
-自检通过时，两组模型都会显示 `ready`，工具列表中会出现 `pdf_to_markdown` 和 `pdf_batch_to_markdown`。如果助手无法在本机执行命令，可以[手动安装](#手动安装)。
+如果助手无法在本机执行命令，可以[手动安装](#手动安装)。
 
 ### 2. 转换第一份 PDF
 
@@ -53,6 +48,10 @@ uv --version
 
 ## 手动安装
 
+### 给 AI 助手的安装说明
+
+下载模型前先核对[运行条件](#运行条件)。安装[最新稳定版](https://github.com/zzccchen/mineru-pdf-mcp/releases/latest)，优先复用[已有模型](#本地配置)。保留其他 MCP 配置，替换同名服务前先征得用户同意。完成安装和[客户端注册](#接入-mcp)后，告知用户安装目录、自检结果和需要重启的客户端。
+
 ### 1. 获取项目
 
 下载 [v1.0.0 Windows x64 压缩包](https://github.com/zzccchen/mineru-pdf-mcp/releases/download/v1.0.0/mineru-pdf-mcp-1.0.0-windows-x64.zip)，解压到可写目录，在解压后的 `mineru-pdf-mcp-1.0.0` 文件夹中打开 PowerShell。客户端会记录绝对路径，请先把项目放到打算长期使用的位置。
@@ -76,7 +75,7 @@ Set-Location mineru-pdf-mcp
 
 - `setup.ps1` 按 [uv.lock](uv.lock) 安装依赖，并通过官方 `mineru-kit` 下载模型。
 - `doctor.ps1` 检查显卡、配置和两组模型清单。通过后会看到两行 `ready`。
-- `smoke-pdf-mcp.ps1` 启动本地 MCP 服务并检查两个工具，默认不会加载模型。
+- `smoke-pdf-mcp.ps1` 检查服务是否列出 `pdf_to_markdown` 和 `pdf_batch_to_markdown` 两个工具，默认不会加载模型。
 
 接下来可以[接入 MCP 客户端](#接入-mcp)，也可以[直接在 PowerShell 中转换](#用-powershell-转换)。
 
